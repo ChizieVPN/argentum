@@ -710,10 +710,10 @@ mod tests {
     #[test]
     fn background_tabs_keep_their_container() {
         let mut manager = TabManager::new();
-        let work = {
-            let mut store = crate::containers::ContainerStore::with_defaults();
-            store.find_by_name("Work").unwrap().id()
-        };
+        let work = crate::containers::ContainerStore::with_defaults()
+            .find_by_name("Work")
+            .unwrap()
+            .id();
         manager.open("https://a.test");
         let background = manager.open_background_in(work, "https://b.test");
         assert_eq!(
