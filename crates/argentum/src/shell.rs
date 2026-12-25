@@ -547,7 +547,11 @@ impl Shell {
                 .unwrap_or_default()
         };
         if let Some(ui) = self.ui() {
-            let title = if title.is_empty() { "Argentum" } else { title.as_str() };
+            let title = if title.is_empty() {
+                "Argentum"
+            } else {
+                title.as_str()
+            };
             ui.set_window_title(SharedString::from(title));
         }
     }
