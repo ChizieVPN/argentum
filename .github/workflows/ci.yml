@@ -34,8 +34,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # macOS is deliberately absent for now: it is not a target platform yet
+      # and its runners were flaky (jobs sat queued for 15 minutes and were
+      # cancelled). Add `macos-latest` back when we start shipping for macOS.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,8 +53,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # macOS is deliberately absent for now: it is not a target platform yet
+      # and its runners were flaky (jobs sat queued for 15 minutes and were
+      # cancelled). Add `macos-latest` back when we start shipping for macOS.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
