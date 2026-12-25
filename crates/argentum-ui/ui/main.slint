@@ -1,4 +1,4 @@
-// Argentum — native browser chrome (M0b: tab strip + toolbar).
+// Argentum — native browser chrome (M0c: containers + menu).
 //
 // Firefox Proton is the reference: floating rounded tabs sharing one surface
 // with the toolbar, a pill-shaped address bar, the blocker shield on its left.
@@ -6,7 +6,8 @@
 // Firefox screenshots without fighting a widget style.
 //
 // All sizes are logical pixels. The shell multiplies `chrome-height` by the
-// window scale factor and places the CEF view directly below the chrome.
+// window scale factor and places the CEF view below the chrome plus whatever the
+// open menu takes (`popup-height`).
 
 /// One entry of the tab strip. Rust rebuilds the whole model on every change;
 /// with a handful of tabs that is cheaper than tracking diffs.
@@ -14,11 +15,22 @@ export struct TabItem {
     title: string,
     active: bool,
     loading: bool,
+    /// True when the tab belongs to a container and shows its colour dot.
+    container-marked: bool,
+    container-color: color,
+}
+
+/// One row of the hamburger / "+" menu.
+export struct MenuEntry {
+    label: string,
+    marked: bool,
+    accent: color,
 }
 
 component ToolButton inherits Rectangle {
     in property <image> icon;
     in property <bool> is-enabled: true;
+    in property <bool> is-checked: false;
     in property <color> hover-color: #e3e2e6;
     in property <color> pressed-color: #d5d3d9;
     callback clicked();
@@ -27,9 +39,9 @@ component ToolButton inherits Rectangle {
     height: 30px;
     border-radius: 6px;
     background: (!root.is-enabled) ? transparent
-        : (touch.pressed ? root.pressed-color
+        : (touch.pressed || root.is-checked) ? root.pressed-color
         : (touch.has-hover ? root.hover-color
-        : transparent));
+        : transparent);
 
     Image {
         source: root.icon;
@@ -55,6 +67,8 @@ component ToolButton inherits Rectangle {
 component Tab inherits Rectangle {
     in property <string> tab-title: "New Tab";
     in property <bool> is-active: false;
+    in property <bool> marked: false;
+    in property <color> mark-color: transparent;
     in property <color> active-background: #ffffff;
     in property <color> hover-background: #e3e2e6;
     in property <color> tab-text: #15141a;
@@ -84,6 +98,16 @@ component Tab inherits Rectangle {
         padding-left: 10px;
         padding-right: 4px;
         spacing: 4px;
+
+        // Container marker: a dot in the container colour, like Firefox's
+        // Multi-Account Containers.
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.mark-color;
+            visible: root.marked;
+        }
 
         Text {
             horizontal-stretch: 1;
@@ -120,6 +144,50 @@ component Tab inherits Rectangle {
     }
 }
 
+/// One clickable row of the drop-down menu.
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> marked: false;
+    in property <color> accent: transparent;
+    in property <color> text-color: #15141a;
+    in property <color> hover-color: #e3e2e6;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 6px;
+    background: row-area.has-hover ? root.hover-color : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.accent;
+            visible: root.marked;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.text-color;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    row-area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: root.window-title;
     width: 1200px;
@@ -138,16 +206,22 @@ export component MainWindow inherits Window {
     property <color> color-tab-active: root.dark ? #42414d : #ffffff;
     property <color> color-tab-hover: root.dark ? #3a3944 : #e3e2e6;
     property <color> color-tab-close-hover: root.dark ? #5b5a66 : #d5d3d9;
+    property <color> color-menu: root.dark ? #2b2a33 : #ffffff;
+    property <color> color-menu-hover: root.dark ? #3a3944 : #e3e2e6;
 
     // ── state driven from Rust ─────────────────────────────────────────────
     in-out property <string> window-title: "Argentum";
     in-out property <string> url-text: "";
     in-out property <[TabItem]> tabs;
+    in-out property <[MenuEntry]> menu-entries;
+    in-out property <bool> menu-open: false;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> is-loading: false;
     /// Height of tab strip + toolbar; the shell reads this to place the CEF view.
     in property <length> chrome-height: 78px;
+    /// Space taken by the open menu; the CEF view moves down by this much.
+    out property <length> popup-height: root.menu-open ? (root.menu-entries.length * 30px + 8px) : 0px;
 
     callback navigate(string);
     callback go-back();
@@ -155,7 +229,8 @@ export component MainWindow inherits Window {
     callback reload-or-stop();
     callback activate-tab(int);
     callback close-tab(int);
-    callback new-tab();
+    callback toggle-menu();
+    callback menu-selected(int);
     /// The page area moved or changed size: reposition the embedded web view.
     callback viewport-changed();
 
@@ -164,11 +239,20 @@ export component MainWindow inherits Window {
         address.focus();
     }
 
+    /// The shell closes the menu when the page takes focus.
+    public function close-menu() {
+        root.menu-open = false;
+    }
+
     changed width => {
         root.viewport-changed();
     }
 
     changed height => {
+        root.viewport-changed();
+    }
+
+    changed popup-height => {
         root.viewport-changed();
     }
 
@@ -195,6 +279,8 @@ export component MainWindow inherits Window {
                         for tab[index] in root.tabs : Tab {
                             tab-title: tab.title;
                             is-active: tab.active;
+                            marked: tab.container-marked;
+                            mark-color: tab.container-color;
                             active-background: root.color-tab-active;
                             hover-background: root.color-tab-hover;
                             tab-text: root.color-text;
@@ -207,10 +293,12 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        // "+" opens the same menu: pick the container first.
                         ToolButton {
                             icon: @image-url("icons/plus.svg");
+                            is-checked: root.menu-open;
                             clicked => {
-                                root.new-tab();
+                                root.toggle-menu();
                             }
                         }
                     }
@@ -314,10 +402,12 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Hamburger menu is a placeholder until M1.
                         ToolButton {
                             icon: @image-url("icons/menu.svg");
-                            is-enabled: false;
+                            is-checked: root.menu-open;
+                            clicked => {
+                                root.toggle-menu();
+                            }
                         }
                     }
                 }
@@ -325,6 +415,33 @@ export component MainWindow inherits Window {
                 Rectangle {
                     height: 1px;
                     background: root.color-chrome-border;
+                }
+            }
+        }
+
+        // ── menu ───────────────────────────────────────────────────────────
+        // Pushes the page down instead of overlaying it: the page is a native
+        // child window of CEF and cannot be painted over from Slint.
+        Rectangle {
+            height: root.popup-height;
+            visible: root.menu-open;
+            clip: true;
+            background: root.color-menu;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+
+                for entry[index] in root.menu-entries : MenuRow {
+                    label: entry.label;
+                    marked: entry.marked;
+                    accent: entry.accent;
+                    text-color: root.color-text;
+                    hover-color: root.color-menu-hover;
+                    clicked => {
+                        root.close-menu();
+                        root.menu-selected(index);
+                    }
                 }
             }
         }
