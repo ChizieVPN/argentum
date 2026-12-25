@@ -1,11 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["crates/argentum-core", "crates/argentum-cli"]
+members = ["crates/argentum-core", "crates/argentum-cli", "crates/argentum-ui", "crates/argentum"]
+# `cargo build` / `cargo test` without `-p` stay fast and toolchain-free: the CEF
+# shell is built explicitly (`cargo run -p argentum`), because its build script
+# downloads the Chromium binary distribution.
+default-members = ["crates/argentum-core", "crates/argentum-cli", "crates/argentum-ui"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+# Slint 1.19 needs 1.95; it is the highest minimum in the tree.
+rust-version = "1.95"
 license = "MIT"
 authors = ["ChizieVPN"]
 repository = "https://github.com/ChizieVPN/argentum"
@@ -13,6 +18,27 @@ repository = "https://github.com/ChizieVPN/argentum"
 [workspace.dependencies]
 url = "2.5"
 serde_json = "1.0"
+
+# Native chrome. Default features are turned off so only the winit backend and
+# the FemtoVG renderer are compiled; `raw-window-handle-06` exposes
+# `Window::window_handle`, which is how the CEF child window finds its parent.
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "renderer-femtovg",
+    "compat-1-2",
+    "raw-window-handle-06",
+] }
+slint-build = "1.19"
+
+# Web engine. Default features pull in the sandbox helper that M0a does not use
+# yet (see `docs/build-windows.md`).
+cef = { version = "158.1.1", default-features = false }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+argentum-core = { path = "crates/argentum-core", version = "0.1.0" }
+argentum-ui = { path = "crates/argentum-ui", version = "0.1.0" }
 
 [profile.release]
 lto = "thin"

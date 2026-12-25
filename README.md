@@ -9,9 +9,11 @@
 привыкший к Google Chrome, просто открыл Argentum и продолжил работать: те же
 сайты, те же хоткеи, те же закладки и история (импортируются из Chrome).
 
-> **Статус: ранняя стадия.** Готово и покрыто тестами ядро логики
-> (`argentum-core`). Окно на CEF ещё не написано — это этап M0 в
-> [roadmap](#roadmap). Запустить браузер как приложение пока нельзя.
+> **Статус: ранняя стадия.** Готово ядро логики (`argentum-core`) и написан
+> каркас оболочки (M0a): окно на Slint, тулбар в стиле Firefox и Chromium
+> (CEF) в области страницы. Это ещё не браузер на каждый день — одна вкладка,
+> без закладок, настроек и блокировщика. Сборка требует Windows-тулчейна:
+> см. [docs/build-windows.md](docs/build-windows.md).
 
 ---
 
@@ -34,13 +36,29 @@
 
 ## Быстрый старт
 
-Нужен только Rust (stable, 1.85+):
+Ядро и UI собираются на любом Rust (stable, 1.95+), без CEF и без дисплея:
 
 ```bash
 git clone https://github.com/ChizieVPN/argentum.git
 cd argentum
-cargo test --workspace        # 70 юнит-тестов + 2 doc-теста, пара секунд
+cargo test                    # 70 юнит-тестов + 2 doc-теста, пара секунд
 cargo run -p argentum-cli -- "rust browser"
+```
+
+Запуск самой оболочки тянет CEF (сотни МБ, нужны MSVC + CMake + Ninja), поэтому
+она вынесена из `default-members` и собирается явно — пошагово, с типичными
+ошибками: [docs/build-windows.md](docs/build-windows.md).
+
+```powershell
+cargo run -p argentum        # окно Argentum + https://example.com
+```
+
+На Linux для сборки `argentum-ui` нужны dev-пакеты Slint (на Windows ничего
+дополнительно не требуется):
+
+```bash
+sudo apt install pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev \
+     libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev
 ```
 
 Что должно произойти:
@@ -95,34 +113,38 @@ folders: Dev, Fun
 argentum/
 ├── crates/
 │   ├── argentum-core/     # чистая логика, без CEF -> быстрые юнит-тесты
+│   ├── argentum-ui/       # chrome на Slint: тулбар, адресная строка, щит
+│   ├── argentum/          # оболочка: окно Slint + CEF в области страницы
 │   └── argentum-cli/      # временная консольная обвязка
 ├── docs/
-│   └── ui-architecture.md # разбор вариантов UI и рекомендация по стеку
+│   ├── build-windows.md   # сборка оболочки: тулчейн, ошибки, что ожидать
+│   └── ui-architecture.md # разбор вариантов UI и принятое решение
 └── .github/workflows/
     ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu, windows)
     └── cef.yml            # сборка CEF-оболочки, только workflow_dispatch
 ```
 
 Смысл разделения: CEF тянет сотни мегабайт зависимостей и требует GUI-тулчейн,
-поэтому вся логика, которую можно протестировать, живёт в `argentum-core`.
-CEF-оболочка (`crates/argentum`, этап M0) должна остаться тонкой: рендерить,
-навигировать и спрашивать решения у ядра.
+поэтому вся логика, которую можно протестировать, живёт в `argentum-core`, а
+интерфейс — в `argentum-ui` (только Slint, компилируется за секунды).
+`crates/argentum` — тонкий слой: держит окно, встраивает CEF дочерним окном под
+тулбаром, прокачивает его message loop и спрашивает решения у ядра.
 
 ## Roadmap
 
 | Этап | Объём | Критерий готовности |
 |---|---|---|
-| **M0** | Каркас CEF-оболочки: `cef::execute_process`, окно, `BrowserView`, адресная строка, навигация, кнопки назад/вперёд/обновить. UI — отдельный слой (`slint`) | Запускается и открывает `https://example.com` |
+| **M0a** | Каркас: окно Slint, тулбар в стиле Firefox Proton, адресная строка, навигация, назад/вперёд/обновить, CEF дочерним окном | Запускается и открывает `https://example.com` |
+| **M0b** | Вкладки: панель, открытие/закрытие, перетаскивание поверх `TabManager` | Переключение между сайтами |
 | **M1** | Вкладки поверх `TabManager`, омнибокс с подсказками из `History::search`, хоткеи из `shortcuts`, сохранение сессии | Повседневное использование |
 | **M2** | Закладки, скачивания, настройки, **импорт из Chrome одним кликом**, блокировщик рекламы через `on_before_resource_load` (правила в формате ABP) | Дифференциатор «быстрее Chrome» |
 | **M3** | Иконка, CI-сборки под Windows и Linux, GitHub Releases, README со скриншотами | Релиз для скачивания |
 
 Сборка CEF-оболочки — это первое, что сломается на новой машине: crate `cef`
-сам скачивает binary distribution CEF (сотни МБ, десятки минут). Нужны:
-
-- **Linux**: `sudo apt install cmake build-essential libgtk-3-dev libnss3-dev libpulse-dev libasound2-dev`
-- **Windows**: MSVC toolchain + CMake
-- **macOS**: пока не цель (Xcode CLI tools + CMake, когда вернёмся — `xcode-select --install`)
+сам скачивает binary distribution CEF (сотни МБ, десятки минут) и собирает
+`libcef_dll_wrapper` через CMake. Пошаговая инструкция, проверки тулчейна и
+таблица типичных ошибок — в [docs/build-windows.md](docs/build-windows.md).
+macOS пока не цель.
 
 ## Лицензия
 
