@@ -1,0 +1,116 @@
+name: cef-report (temporary)
+
+# TEMPORARY diagnostic workflow. The sandbox has no Rust toolchain, so compiler
+# output is collected here and committed back as `cef-report.md`.
+# Deleted together with the report once the branch is green.
+
+on:
+  push:
+    branches: ['arena/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cef-report-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: compile & report
+    if: "!contains(github.event.head_commit.message, '[cef-report]')"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cef-report
+
+      - name: Core tests, core clippy
+        id: core
+        shell: bash
+        run: |
+          set +e
+          cargo test -p argentum-core > core.log 2>&1; core=$?
+          cargo clippy -p argentum-core -p argentum-cli --all-targets -- -D warnings > corelint.log 2>&1; lint=$?
+          echo "test=$core" >> "$GITHUB_OUTPUT"; echo "lint=$lint" >> "$GITHUB_OUTPUT"
+          tail -n 40 core.log
+
+      - name: Check the UI crate
+        id: ui
+        shell: bash
+        run: |
+          set +e
+          cargo clippy -p argentum-ui --all-targets -- -D warnings > ui.log 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Check the CEF shell
+        id: shell
+        shell: bash
+        run: |
+          set +e
+          cargo clippy -p argentum --all-targets -- -D warnings > cef.log 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+          tail -n 120 cef.log
+
+      - name: Build (link) the CEF shell
+        id: link
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          set +e
+          cargo build -p argentum > link.log 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+          tail -n 40 link.log
+
+      - name: Format
+        id: fmt
+        shell: bash
+        run: |
+          set +e
+          cargo fmt --all
+          cargo fmt --all --check > fmt.log 2>&1
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Collect report
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "# CEF build report"
+            echo
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- core tests: **${{ steps.core.outputs.test }}** / core clippy: **${{ steps.core.outputs.lint }}**"
+            echo "- ui: **${{ steps.ui.outputs.status }}** / shell: **${{ steps.shell.outputs.status }}** / link: **${{ steps.link.outputs.status }}** / fmt: **${{ steps.fmt.outputs.status }}**"
+            echo
+            echo "## core"; echo '```'; tail -n 40 core.log 2>/dev/null; echo '```'
+            echo
+            echo "## core clippy"; echo '```'; tail -n 40 corelint.log 2>/dev/null; echo '```'
+            echo
+            echo "## ui"; echo '```'; tail -n 200 ui.log 2>/dev/null; echo '```'
+            echo
+            echo "## shell"; echo '```'; tail -n 400 cef.log 2>/dev/null; echo '```'
+            echo
+            echo "## link"; echo '```'; tail -n 100 link.log 2>/dev/null; echo '```'
+            echo
+            echo "## fmt"; echo '```'; tail -n 40 fmt.log 2>/dev/null; echo '```'
+          } > cef-report.md
+          rm -f core.log corelint.log ui.log cef.log link.log fmt.log
+
+      - name: Commit report and lockfile
+        if: always()
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A crates Cargo.lock cef-report.md
+          git diff --cached --quiet && { echo 'nothing to commit'; exit 0; }
+          git commit -m "[cef-report] core=${{ steps.core.outputs.test }} ui=${{ steps.ui.outputs.status }} shell=${{ steps.shell.outputs.status }} link=${{ steps.link.outputs.status }}"
+          git push

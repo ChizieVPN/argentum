@@ -3,7 +3,7 @@
 //! One root for the browser, one sub-directory per container: a container is a
 //! separate cookie jar, and CEF separates sessions by `cache_path`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `%LOCALAPPDATA%\Argentum` on Windows, `~/.cache/Argentum` elsewhere.
 pub fn data_root() -> PathBuf {
@@ -22,7 +22,23 @@ pub fn default_cache() -> PathBuf {
     data_root().join("cache")
 }
 
+/// Directory for the built-in pages (`start.html` today).
+pub fn pages_dir() -> PathBuf {
+    data_root().join("pages")
+}
+
 /// Cache directory of one container: `.../containers/<storage key>`.
 pub fn container_cache(storage_key: &str) -> PathBuf {
     data_root().join("containers").join(storage_key)
+}
+
+/// `file://` URL for a local path, as CEF wants it. Windows paths need the
+/// backslashes turned into slashes and the extra leading slash.
+pub fn file_url(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
+    }
 }
