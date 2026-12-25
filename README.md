@@ -39,7 +39,7 @@
 ```bash
 git clone https://github.com/ChizieVPN/argentum.git
 cd argentum
-cargo test --workspace        # ~60 тестов, несколько секунд
+cargo test --workspace        # 70 юнит-тестов + 2 doc-теста, пара секунд
 cargo run -p argentum-cli -- "rust browser"
 ```
 
@@ -47,7 +47,7 @@ cargo run -p argentum-cli -- "rust browser"
 
 ```text
 $ cargo run -p argentum-cli -- "rust browser"
-search  https://www.google.com/search?q=rust%20browser  [google]  query="rust browser"
+search  https://www.google.com/search?q=rust+browser  [google]  query="rust browser"
 
 $ cargo run -p argentum-cli -- localhost:3000
 url     http://localhost:3000/
