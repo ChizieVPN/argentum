@@ -1,10 +1,12 @@
 # CEF build report
 
-- commit: `d1f306446b5cf903446b72113ac79c878af9fda9`
-- date: 2026-12-25T18:08:29Z
+- commit: `d69ee7a0ccb692dab090606196f42447e143814c`
+- date: 2026-12-25T18:20:46Z
 - metadata exit: **0**
 - ui (clippy) exit: **0**
 - shell (clippy) exit: **0**
+- shell (build/link) exit: **0**
+- rustfmt exit: **0**
 
 ## cargo metadata
 ```
@@ -15,13 +17,221 @@
 ## argentum-ui
 ```
 [1m[92m   Compiling[0m argentum-ui v0.1.0 (D:\a\argentum\argentum\crates\argentum-ui)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 4.36s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 5.06s
 ```
 
-## argentum (CEF shell)
+## argentum (CEF shell, clippy)
 ```
 [1m[92m   Compiling[0m argentum-ui v0.1.0 (D:\a\argentum\argentum\crates\argentum-ui)
 [1m[92m    Checking[0m argentum-core v0.1.0 (D:\a\argentum\argentum\crates\argentum-core)
 [1m[92m    Checking[0m argentum v0.1.0 (D:\a\argentum\argentum\crates\argentum)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 2.63s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 2.39s
+```
+
+## argentum (CEF shell, build + link)
+```
+[1m[92m   Compiling[0m crc32fast v1.5.6
+[1m[92m   Compiling[0m miniz_oxide v0.9.1
+[1m[92m   Compiling[0m utf_types v1.0.0
+[1m[92m   Compiling[0m libm v0.2.16
+[1m[92m   Compiling[0m utf8_iter v1.1.0
+[1m[92m   Compiling[0m flate2 v1.1.11
+[1m[92m   Compiling[0m once_cell v1.21.4
+[1m[92m   Compiling[0m icu_provider v2.4.0
+[1m[92m   Compiling[0m icu_collections v2.4.0
+[1m[92m   Compiling[0m num-traits v0.2.19
+[1m[92m   Compiling[0m base64 v0.23.1
+[1m[92m   Compiling[0m windows-result v0.4.1
+[1m[92m   Compiling[0m windows-strings v0.5.1
+[1m[92m   Compiling[0m icu_properties_data v2.4.0
+[1m[92m   Compiling[0m hashbrown v0.17.2
+[1m[92m   Compiling[0m portable-atomic v1.15.0
+[1m[92m   Compiling[0m windows-core v0.62.2
+[1m[92m   Compiling[0m float-cmp v0.9.0
+[1m[92m   Compiling[0m itoa v1.0.19
+[1m[92m   Compiling[0m strict-num v0.1.1
+[1m[92m   Compiling[0m icu_normalizer_data v2.4.0
+[1m[92m   Compiling[0m euclid v0.22.14
+[1m[92m   Compiling[0m windows-threading v0.2.1
+[1m[92m   Compiling[0m arrayref v0.3.9
+[1m[92m   Compiling[0m icu_normalizer v2.4.0
+[1m[92m   Compiling[0m tiny-skia-path v0.12.0
+[1m[92m   Compiling[0m windows-future v0.3.2
+[1m[92m   Compiling[0m zmij v1.0.23
+[1m[92m   Compiling[0m windows-collections v0.3.2
+[1m[92m   Compiling[0m windows-numerics v0.3.1
+[1m[92m   Compiling[0m miniz_oxide v0.8.9
+[1m[92m   Compiling[0m fdeflate v0.3.7
+[1m[92m   Compiling[0m siphasher v1.0.6
+[1m[92m   Compiling[0m unicode-segmentation v1.14.0
+[1m[92m   Compiling[0m tinyvec v1.13.3
+[1m[92m   Compiling[0m png v0.18.1
+[1m[92m   Compiling[0m icu_locale_fallback_data v2.4.0
+[1m[92m   Compiling[0m thiserror v2.0.24
+[1m[92m   Compiling[0m icu_locale_fallback v2.4.0
+[1m[92m   Compiling[0m roxmltree v0.21.3
+[1m[92m   Compiling[0m simplecss v0.2.2
+[1m[92m   Compiling[0m unicode-bidi v0.3.18
+[1m[92m   Compiling[0m memmap2 v0.9.12
+[1m[92m   Compiling[0m zune-core v0.5.6
+[1m[92m   Compiling[0m xmlwriter v0.1.0
+[1m[92m   Compiling[0m pico-args v0.5.0
+[1m[92m   Compiling[0m imagesize v0.15.0
+[1m[92m   Compiling[0m data-url v0.3.2
+[1m[92m   Compiling[0m byteorder-lite v0.1.0
+[1m[92m   Compiling[0m unicode-vo v0.1.0
+[1m[92m   Compiling[0m linebender_resource_handle v0.1.1
+[1m[92m   Compiling[0m unicode-script v0.5.9
+[1m[92m   Compiling[0m zune-jpeg v0.5.19
+[1m[92m   Compiling[0m serde_json v1.0.157
+[1m[92m   Compiling[0m convert_case v0.10.0
+[1m[92m   Compiling[0m rgb v0.8.53
+[1m[92m   Compiling[0m equivalent v1.0.3
+[1m[92m   Compiling[0m color_quant v1.1.0
+[1m[92m   Compiling[0m quick-error v2.0.1
+[1m[92m   Compiling[0m weezl v0.1.12
+[1m[92m   Compiling[0m image-webp v0.2.5
+[1m[92m   Compiling[0m gif v0.14.2
+[1m[92m   Compiling[0m derive_more-impl v2.1.1
+[1m[92m   Compiling[0m getrandom v0.4.4
+[1m[92m   Compiling[0m arrayvec v0.7.9
+[1m[92m   Compiling[0m jobserver v0.1.36
+[1m[92m   Compiling[0m icu_decimal_data v2.4.0
+[1m[92m   Compiling[0m read-fonts v0.41.0
+[1m[92m   Compiling[0m fixed_decimal v0.7.3
+[1m[92m   Compiling[0m unicase v2.10.0
+[1m[92m   Compiling[0m cc v1.16.0
+[1m[92m   Compiling[0m icu_decimal v2.4.0
+[1m[92m   Compiling[0m pulldown-cmark v0.13.6
+[1m[92m   Compiling[0m memoffset v0.9.1
+[1m[92m   Compiling[0m polycool v0.4.0
+[1m[92m   Compiling[0m htmlparser v0.2.1
+[1m[92m   Compiling[0m kurbo v0.13.2
+[1m[92m   Compiling[0m cmake v0.1.58
+[1m[92m   Compiling[0m icu_properties v2.4.0
+[1m[92m   Compiling[0m aws-lc-sys v0.48.0
+[1m[92m   Compiling[0m svgtypes v0.16.2
+[1m[92m   Compiling[0m skrifa v0.44.0
+[1m[92m   Compiling[0m harfrust v0.12.0
+[1m[92m   Compiling[0m fontdb v0.24.0
+[1m[92m   Compiling[0m zeno v0.3.3
+[1m[92m   Compiling[0m either v1.19.0
+[1m[92m   Compiling[0m yazi v0.2.2
+[1m[92m   Compiling[0m pxfm v0.2.4
+[1m[92m   Compiling[0m gl_generator v0.14.0
+[1m[92m   Compiling[0m usvg v0.49.0
+[1m[92m   Compiling[0m moxcms v0.8.2
+[1m[92m   Compiling[0m slotmap v1.1.1
+[1m[92m   Compiling[0m tiny-skia v0.12.0
+[1m[92m   Compiling[0m windows v0.62.2
+[1m[92m   Compiling[0m unicode-linebreak v0.1.5
+[1m[92m   Compiling[0m image v0.25.10
+[1m[92m   Compiling[0m fontique v0.12.0
+[1m[92m   Compiling[0m resvg v0.49.0
+[1m[92m   Compiling[0m itertools v0.15.0
+[1m[92m   Compiling[0m derive_more v2.1.1
+[1m[92m   Compiling[0m indexmap v2.15.0
+[1m[92m   Compiling[0m toml_edit v0.25.22+spec-1.1.0
+[1m[92m   Compiling[0m i-slint-common v1.19.1
+[1m[92m   Compiling[0m windows_x86_64_msvc v0.52.6
+[1m[92m   Compiling[0m parlance v0.1.2
+[1m[92m   Compiling[0m windows-targets v0.52.6
+[1m[92m   Compiling[0m idna_adapter v1.2.2
+[1m[92m   Compiling[0m icu_segmenter_data v2.4.0
+[1m[92m   Compiling[0m proc-macro-crate v3.5.0
+[1m[92m   Compiling[0m lyon_geom v1.0.20
+[1m[92m   Compiling[0m read-fonts v0.47.0
+[1m[92m   Compiling[0m raw-window-handle v0.6.2
+[1m[92m   Compiling[0m lyon_path v1.0.19
+[1m[92m   Compiling[0m num_enum_derive v0.7.6
+[1m[92m   Compiling[0m icu_segmenter v2.4.0
+[1m[92m   Compiling[0m idna v1.1.0
+[1m[92m   Compiling[0m windows-sys v0.52.0
+[1m[92m   Compiling[0m skrifa v0.50.0
+[1m[92m   Compiling[0m glutin_egl_sys v0.7.1
+[1m[92m   Compiling[0m glutin_wgl_sys v0.6.1
+[1m[92m   Compiling[0m parley_data v0.12.0
+[1m[92m   Compiling[0m form_urlencoded v1.2.3
+[1m[92m   Compiling[0m field-offset v0.3.7
+[1m[92m   Compiling[0m allocator-api2 v0.2.22
+[1m[92m   Compiling[0m parley_emoji v0.12.0
+[1m[92m   Compiling[0m percent-encoding v2.3.2
+[1m[92m   Compiling[0m rowan v0.17.0
+[1m[92m   Compiling[0m rspolib v0.1.2
+[1m[92m   Compiling[0m http v1.6.0
+[1m[92m   Compiling[0m parley_engine v0.12.0
+[1m[92m   Compiling[0m hashbrown v0.16.1
+[1m[92m   Compiling[0m const-field-offset v0.2.1
+[1m[92m   Compiling[0m url v2.5.9
+[1m[92m   Compiling[0m num_enum v0.7.6
+[1m[92m   Compiling[0m swash v0.2.11
+[1m[92m   Compiling[0m rayon v1.12.0
+[1m[92m   Compiling[0m lyon_extra v1.1.0
+[1m[92m   Compiling[0m aho-corasick v1.1.5
+[1m[92m   Compiling[0m windows-sys v0.61.2
+[1m[92m   Compiling[0m pin-project-lite v0.2.19
+[1m[92m   Compiling[0m dpi v0.1.2
+[1m[92m   Compiling[0m tracing-core v0.1.37
+[1m[92m   Compiling[0m i-slint-compiler v1.19.1
+[1m[92m   Compiling[0m regex-automata v0.4.19
+[1m[92m   Compiling[0m tracing v0.1.45
+[1m[92m   Compiling[0m vtable v0.5.1
+[1m[92m   Compiling[0m pin-project v1.2.0
+[1m[92m   Compiling[0m ureq-proto v0.7.2
+[1m[92m   Compiling[0m clru v0.6.3
+[1m[92m   Compiling[0m crossbeam-utils v0.8.23
+[1m[92m   Compiling[0m filetime v0.2.30
+[1m[92m   Compiling[0m parley v0.12.0
+[1m[92m   Compiling[0m lyon_algorithms v1.0.22
+[1m[92m   Compiling[0m taffy v0.15.1
+[1m[92m   Compiling[0m strum v0.28.0
+[1m[92m   Compiling[0m i-slint-core-macros v1.19.1
+[1m[92m   Compiling[0m chrono v0.4.46
+[1m[92m   Compiling[0m libloading v0.8.9
+[1m[92m   Compiling[0m cursor-icon v1.2.0
+[1m[92m   Compiling[0m error-code v3.4.0
+[1m[92m   Compiling[0m fnv v1.0.7
+[1m[92m   Compiling[0m glow v0.18.0
+[1m[92m   Compiling[0m pin-weak v1.1.0
+[1m[92m   Compiling[0m slab v0.4.12
+[1m[92m   Compiling[0m sys-locale v0.3.2
+[1m[92m   Compiling[0m smol_str v0.2.2
+[1m[92m   Compiling[0m imgref v1.12.3
+[1m[92m   Compiling[0m scopeguard v1.2.0
+[1m[92m   Compiling[0m i-slint-core v1.19.1
+[1m[92m   Compiling[0m femtovg v0.28.0
+[1m[92m   Compiling[0m winit v0.30.13
+[1m[92m   Compiling[0m clipboard-win v5.5.1
+[1m[92m   Compiling[0m glutin v0.32.3
+[1m[92m   Compiling[0m tar v0.4.47
+[1m[92m   Compiling[0m aws-lc-rs v1.20.0
+[1m[92m   Compiling[0m rustls v0.23.49
+[1m[92m   Compiling[0m crossbeam-channel v0.5.17
+[1m[92m   Compiling[0m regex v1.13.2
+[1m[92m   Compiling[0m keyboard-types v0.8.3
+[1m[92m   Compiling[0m muda v0.21.2
+[1m[92m   Compiling[0m rustls-webpki v0.103.17
+[1m[92m   Compiling[0m glutin-winit v0.5.0
+[1m[92m   Compiling[0m arboard v3.7.0
+[1m[92m   Compiling[0m i-slint-renderer-femtovg v1.19.1
+[1m[92m   Compiling[0m webbrowser v1.2.9
+[1m[92m   Compiling[0m i-slint-backend-selector v1.19.1
+[1m[92m   Compiling[0m scoped-tls-hkt v0.1.5
+[1m[92m   Compiling[0m i-slint-backend-winit v1.19.1
+[1m[92m   Compiling[0m slint-build v1.19.1
+[1m[92m   Compiling[0m argentum-ui v0.1.0 (D:\a\argentum\argentum\crates\argentum-ui)
+[1m[92m   Compiling[0m serde_core v1.0.230
+[1m[92m   Compiling[0m ureq v3.6.0
+[1m[92m   Compiling[0m slint-macros v1.19.1
+[1m[92m   Compiling[0m download-cef v3.0.1
+[1m[92m   Compiling[0m argentum-core v0.1.0 (D:\a\argentum\argentum\crates\argentum-core)
+[1m[92m   Compiling[0m cef-dll-sys v158.1.1+158.0.7
+[1m[92m   Compiling[0m slint v1.19.1
+[1m[92m   Compiling[0m cef v158.1.1+158.0.7
+[1m[92m   Compiling[0m argentum v0.1.0 (D:\a\argentum\argentum\crates\argentum)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 5m 18s
+```
+
+## rustfmt
+```
 ```

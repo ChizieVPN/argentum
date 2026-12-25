@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use argentum_ui as ui;
 use cef::*;
-use slint::{ComponentHandle, CloseRequestResponse};
 use shell::{ArgentumApp, Shell};
+use slint::{CloseRequestResponse, ComponentHandle};
 
 /// First page of the session. A real start page arrives with the omnibox (M0c).
 const START_URL: &str = "https://example.com/";
@@ -134,7 +134,11 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
     });
 
     let pump = slint::Timer::default();
-    pump.start(slint::TimerMode::Repeated, PUMP_INTERVAL, do_message_loop_work);
+    pump.start(
+        slint::TimerMode::Repeated,
+        PUMP_INTERVAL,
+        do_message_loop_work,
+    );
 
     ui.run()
 }
@@ -150,5 +154,7 @@ fn default_cache_path() -> std::path::PathBuf {
                 std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
             })
     };
-    base.unwrap_or_else(std::env::temp_dir).join("Argentum").join("cache")
+    base.unwrap_or_else(std::env::temp_dir)
+        .join("Argentum")
+        .join("cache")
 }

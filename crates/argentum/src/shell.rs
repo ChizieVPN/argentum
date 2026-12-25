@@ -42,7 +42,12 @@ impl Shell {
             state: Rc::new(RefCell::new(State {
                 ui: None,
                 browser: None,
-                viewport: Viewport { x: 0, y: 0, width: 1, height: 1 },
+                viewport: Viewport {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
                 pending_url: None,
                 context_ready: false,
             })),
@@ -74,7 +79,12 @@ impl Shell {
         // `Window::size` is a physical size (u32); CEF rectangles are c_int.
         let width = size.width.max(1) as i32;
         let height = (size.height as i32 - chrome).max(1);
-        let viewport = Viewport { x: 0, y: chrome, width, height };
+        let viewport = Viewport {
+            x: 0,
+            y: chrome,
+            width,
+            height,
+        };
         self.state.borrow_mut().viewport = viewport;
         self.apply_viewport();
     }
@@ -122,8 +132,11 @@ impl Shell {
 
         let viewport = self.state.borrow().viewport.clone();
         let mut client = ArgentumClient::new(self.clone());
-        let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
-            .set_as_child(parent, &viewport);
+        let window_info = WindowInfo {
+            runtime_style: RuntimeStyle::ALLOY,
+            ..Default::default()
+        }
+        .set_as_child(parent, &viewport);
         let cef_url = CefString::from(url.as_str());
         let browser_settings = BrowserSettings::default();
         browser_host_create_browser(
@@ -143,7 +156,9 @@ impl Shell {
     }
 
     fn on_browser_created(&self, browser: Option<&mut Browser>) {
-        let Some(browser) = browser.cloned() else { return };
+        let Some(browser) = browser.cloned() else {
+            return;
+        };
         self.state.borrow_mut().browser = Some(browser);
         // CEF is still finishing window creation inside this callback, so the
         // child window is positioned on the next event-loop iteration instead.
@@ -165,9 +180,15 @@ impl Shell {
     // ── navigation ────────────────────────────────────────────────────────
 
     pub fn navigate(&self, input: &str) {
-        let Some(target) = resolve(input, SearchEngine::default()).target() else { return };
-        let Some(browser) = self.browser() else { return };
-        let Some(frame) = browser.main_frame() else { return };
+        let Some(target) = resolve(input, SearchEngine::default()).target() else {
+            return;
+        };
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let Some(frame) = browser.main_frame() else {
+            return;
+        };
         frame.load_url(Some(&CefString::from(target.as_str())));
     }
 
@@ -185,7 +206,9 @@ impl Shell {
 
     /// One button, two jobs: while a page loads it stops, otherwise it reloads.
     pub fn reload_or_stop(&self) {
-        let Some(browser) = self.browser() else { return };
+        let Some(browser) = self.browser() else {
+            return;
+        };
         if browser.is_loading() != 0 {
             browser.stop_load();
         } else {
@@ -257,7 +280,9 @@ fn native_parent_handle(ui: &ui::MainWindow) -> Option<sys::cef_window_handle_t>
             Some(sys::HWND(win32.hwnd.get() as *mut sys::HWND__))
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
-        raw_window_handle::RawWindowHandle::Xlib(xlib) => Some(xlib.window as sys::cef_window_handle_t),
+        raw_window_handle::RawWindowHandle::Xlib(xlib) => {
+            Some(xlib.window as sys::cef_window_handle_t)
+        }
         _ => None,
     }
 }
