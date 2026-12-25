@@ -422,6 +422,8 @@ impl Shell {
         let mut state = self.state.borrow_mut();
         state.browsers.clear();
         state.pending.clear();
+        // Request contexts must be released before `cef::shutdown()` as well.
+        state.contexts.clear();
     }
 
     // ── geometry ──────────────────────────────────────────────────────────
