@@ -12,6 +12,7 @@
     windows_subsystem = "windows"
 )]
 
+mod paths;
 mod shell;
 mod theme;
 
@@ -67,7 +68,7 @@ fn main() {
         // Slint owns the main-thread loop; we pump CEF from a timer instead.
         external_message_pump: 1,
         // Keep the cache under the user profile so logins survive restarts.
-        cache_path: CefString::from(default_cache_path().to_string_lossy().as_ref()),
+        cache_path: CefString::from(paths::default_cache().to_string_lossy().as_ref()),
         log_severity: LogSeverity::INFO,
         ..Default::default()
     };
@@ -124,9 +125,13 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
         let shell = shell.clone();
         move |index| shell.close_tab(index.max(0) as usize)
     });
-    ui.on_new_tab({
+    ui.on_toggle_menu({
         let shell = shell.clone();
-        move || shell.open_tab(shell::NEW_TAB_URL)
+        move || shell.toggle_menu()
+    });
+    ui.on_menu_selected({
+        let shell = shell.clone();
+        move |index| shell.select_menu_entry(index.max(0) as usize)
     });
 
     // The chrome follows the system colour scheme, read once at startup.
@@ -159,18 +164,3 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-/// `%LOCALAPPDATA%\Argentum\cache` on Windows, the XDG cache dir elsewhere.
-fn default_cache_path() -> std::path::PathBuf {
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
-            })
-    };
-    base.unwrap_or_else(std::env::temp_dir)
-        .join("Argentum")
-        .join("cache")
-}

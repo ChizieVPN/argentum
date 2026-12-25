@@ -2,6 +2,11 @@
 //!
 //! The manager is pure bookkeeping — it never talks to the renderer. The CEF
 //! shell owns `BrowserView` objects and keys them by [`TabId`].
+//!
+//! Every tab belongs to a [`ContainerId`]: the default session unless it was
+//! opened in one of the containers from [`crate::containers`].
+
+use crate::containers::ContainerId;
 
 /// Stable identifier of a tab.
 ///
@@ -31,6 +36,7 @@ pub struct Tab {
     title: String,
     pinned: bool,
     loading: bool,
+    container: ContainerId,
 }
 
 impl Tab {
@@ -56,6 +62,17 @@ impl Tab {
         } else {
             &self.title
         }
+    }
+
+    /// The session this tab belongs to (see [`crate::containers`]).
+    pub fn container(&self) -> ContainerId {
+        self.container
+    }
+
+    /// Moves the tab to another session. The shell recreates the browser,
+    /// because cookies come from the container's request context.
+    pub fn set_container(&mut self, container: ContainerId) {
+        self.container = container;
     }
 
     /// Whether the tab is pinned to the start of the strip.
@@ -192,13 +209,27 @@ impl TabManager {
 
     /// Opens a tab in the foreground and returns its id.
     pub fn open(&mut self, url: impl Into<String>) -> TabId {
-        let id = self.open_background(url);
+        self.open_in(ContainerId::DEFAULT, url)
+    }
+
+    /// Opens a tab in the foreground inside `container`.
+    pub fn open_in(&mut self, container: ContainerId, url: impl Into<String>) -> TabId {
+        let id = self.open_background_in(container, url);
         self.active = Some(id);
         id
     }
 
     /// Opens a tab in the background (right after the active one, like Chrome).
     pub fn open_background(&mut self, url: impl Into<String>) -> TabId {
+        self.open_background_in(ContainerId::DEFAULT, url)
+    }
+
+    /// Opens a tab in the background inside `container`.
+    pub fn open_background_in(
+        &mut self,
+        container: ContainerId,
+        url: impl Into<String>,
+    ) -> TabId {
         let id = self.alloc_id();
         let tab = Tab {
             id,
@@ -206,6 +237,7 @@ impl TabManager {
             title: String::new(),
             pinned: false,
             loading: false,
+            container,
         };
         let index = match self.active_index() {
             Some(active) => (active + 1).max(self.pinned_count()),
@@ -650,6 +682,55 @@ mod tests {
         assert!(!manager.set_url(ghost, "https://x.test"));
         assert!(!manager.set_title(ghost, "x"));
         assert!(manager.get_mut(ghost).is_none());
+    }
+
+    #[test]
+    fn tabs_default_to_the_unnamed_session() {
+        let mut manager = TabManager::new();
+        let id = manager.open("https://a.test");
+        assert_eq!(manager.get(id).map(Tab::container), Some(ContainerId::DEFAULT));
+    }
+
+    #[test]
+    fn tabs_can_be_opened_in_a_container() {
+        let mut manager = TabManager::new();
+        let personal = ContainerId::DEFAULT;
+        let work = {
+            let mut store = crate::containers::ContainerStore::with_defaults();
+            store.find_by_name("Work").unwrap().id()
+        };
+
+        let first = manager.open_in(personal, "https://mail.test");
+        let second = manager.open_in(work, "https://mail.test");
+        assert_eq!(manager.active_id(), Some(second));
+        assert_eq!(manager.get(first).map(Tab::container), Some(personal));
+        assert_eq!(manager.get(second).map(Tab::container), Some(work));
+        assert_ne!(personal, work, "two sessions, one site");
+    }
+
+    #[test]
+    fn background_tabs_keep_their_container() {
+        let mut manager = TabManager::new();
+        let work = {
+            let mut store = crate::containers::ContainerStore::with_defaults();
+            store.find_by_name("Work").unwrap().id()
+        };
+        manager.open("https://a.test");
+        let background = manager.open_background_in(work, "https://b.test");
+        assert_eq!(manager.active_id().map(|id| id.get() != background.get()), Some(true));
+        assert_eq!(manager.get(background).map(Tab::container), Some(work));
+    }
+
+    #[test]
+    fn a_tab_can_move_to_another_container() {
+        let mut manager = TabManager::new();
+        let id = manager.open("https://a.test");
+        let work = crate::containers::ContainerStore::with_defaults()
+            .find_by_name("Work")
+            .unwrap()
+            .id();
+        manager.get_mut(id).expect("tab").set_container(work);
+        assert_eq!(manager.get(id).map(Tab::container), Some(work));
     }
 
     #[test]

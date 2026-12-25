@@ -7,6 +7,8 @@
 //! * [`url_bar`] — turns address-bar input into a navigation decision;
 //! * [`tabs`] — the tab strip: open/close/reorder/pin, plus the `Ctrl+Shift+T`
 //!   stack;
+//! * [`containers`] — isolated cookie jars inside one window, so the same site
+//!   can be logged in twice without a second profile;
 //! * [`history`] — visited pages with frecency ranking for omnibox suggestions;
 //! * [`bookmarks`] — the star behind `Ctrl+D` and the bookmarks manager;
 //! * [`chrome_import`] — reads bookmarks out of a Google Chrome profile or HTML
@@ -31,6 +33,7 @@
 
 pub mod bookmarks;
 pub mod chrome_import;
+pub mod containers;
 pub mod history;
 pub mod shortcuts;
 pub mod tabs;
@@ -40,6 +43,7 @@ pub use bookmarks::{Bookmark, BookmarkId, BookmarkStore};
 pub use chrome_import::{
     chrome_time_to_unix, parse_bookmarks_html, parse_bookmarks_json, ImportError, ImportedBookmark,
 };
+pub use containers::{Color, Container, ContainerId, ContainerStore};
 pub use history::{History, HistoryEntry};
 pub use shortcuts::{
     binding_for, chrome_keymap, default_keymap, lookup, Action, Key, KeyBinding, Modifiers,

@@ -17,9 +17,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
+use argentum_core::containers::{Color, ContainerId, ContainerStore};
 use argentum_core::tabs::{TabId, TabManager};
 use argentum_core::url_bar::{resolve, SearchEngine};
 use argentum_ui as ui;
+
+use crate::paths;
 use cef::*;
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -35,11 +38,17 @@ type Viewport = Rect;
 struct PendingTab {
     id: u64,
     url: String,
+    container: ContainerId,
 }
 
 struct State {
     ui: Option<slint::Weak<ui::MainWindow>>,
     manager: TabManager,
+    /// Named containers; the default session is implicit and has no entry.
+    containers: ContainerStore,
+    /// Container id (raw) -> CEF request context, created on first use. Each
+    /// context has its own cookie jar and cache directory.
+    contexts: BTreeMap<u64, RequestContext>,
     /// Tab id (raw) -> CEF browser.
     browsers: BTreeMap<u64, Browser>,
     pending: VecDeque<PendingTab>,
@@ -62,6 +71,8 @@ impl Shell {
             state: Rc::new(RefCell::new(State {
                 ui: None,
                 manager: TabManager::new(),
+                containers: ContainerStore::with_defaults(),
+                contexts: BTreeMap::new(),
                 browsers: BTreeMap::new(),
                 pending: VecDeque::new(),
                 viewport: Viewport {
@@ -78,6 +89,7 @@ impl Shell {
 
     pub fn attach(&self, ui: slint::Weak<ui::MainWindow>) {
         self.state.borrow_mut().ui = Some(ui);
+        self.refresh_menu();
     }
 
     /// The window is on screen: open the first tab. Its browser is created as
@@ -89,12 +101,19 @@ impl Shell {
     // ── tabs ──────────────────────────────────────────────────────────────
 
     pub fn open_tab(&self, url: &str) {
+        self.open_tab_in(ContainerId::DEFAULT, url);
+    }
+
+    /// Opens a tab in the foreground inside `container`; a new container gets a
+    /// fresh cookie jar on first use.
+    pub fn open_tab_in(&self, container: ContainerId, url: &str) {
         {
             let mut state = self.state.borrow_mut();
-            let id = state.manager.open(url);
+            let id = state.manager.open_in(container, url);
             state.pending.push_back(PendingTab {
                 id: id.get(),
                 url: url.to_string(),
+                container,
             });
         }
         self.create_pending();
@@ -165,12 +184,14 @@ impl Shell {
             let Some(id) = state.manager.reopen_closed() else {
                 return;
             };
-            let url = state
-                .manager
-                .get(id)
-                .map(|tab| tab.url().to_string())
-                .unwrap_or_default();
-            state.pending.push_back(PendingTab { id: id.get(), url });
+            let tab = state.manager.get(id);
+            let url = tab.map(|tab| tab.url().to_string()).unwrap_or_default();
+            let container = tab.map(|tab| tab.container()).unwrap_or(ContainerId::DEFAULT);
+            state.pending.push_back(PendingTab {
+                id: id.get(),
+                url,
+                container,
+            });
         }
         self.create_pending();
         self.sync_layout();
@@ -221,6 +242,7 @@ impl Shell {
             assert_ui_thread("browser_host_create_browser");
 
             let viewport = self.state.borrow().viewport.clone();
+            let mut request_context = self.request_context_for(next.container);
             let mut client = ArgentumClient::new(self.clone(), next.id);
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::ALLOY,
@@ -235,9 +257,100 @@ impl Shell {
                 Some(&cef_url),
                 Some(&browser_settings),
                 None,
-                None,
+                request_context.as_mut(),
             );
         }
+    }
+
+    /// The request context for a container, created on first use.
+    ///
+    /// `None` means "the browser-wide default context", which is exactly the
+    /// unnamed session. Every named container gets its own `cache_path`, so
+    /// cookies, localStorage and the HTTP cache never mix.
+    fn request_context_for(&self, container: ContainerId) -> Option<RequestContext> {
+        if container.is_default() {
+            return None;
+        }
+        if let Some(context) = self.state.borrow().contexts.get(&container.get()) {
+            return Some(context.clone());
+        }
+
+        let storage_key = self.state.borrow().containers.storage_key(container);
+        let cache_path = paths::container_cache(&storage_key);
+        let settings = RequestContextSettings {
+            cache_path: CefString::from(cache_path.to_string_lossy().as_ref()),
+            persist_session_cookies: 1,
+            ..Default::default()
+        };
+        let created = request_context_create_context(Some(&settings), None);
+        if let Some(context) = &created {
+            self.state
+                .borrow_mut()
+                .contexts
+                .insert(container.get(), context.clone());
+        } else {
+            eprintln!(
+                "argentum: cannot create a request context for container {container}; \
+                 the tab falls back to the default session"
+            );
+        }
+        created
+    }
+
+    // ── menu ──────────────────────────────────────────────────────────────
+
+    /// Menu entries: "new tab" plus one row per container. Rebuilt when the
+    /// container set changes.
+    fn refresh_menu(&self) {
+        let entries: Vec<ui::MenuEntry> = {
+            let state = self.state.borrow();
+            let mut entries = vec![ui::MenuEntry {
+                label: SharedString::from("Новая вкладка"),
+                marked: false,
+                accent: slint::Color::TRANSPARENT,
+            }];
+            for container in state.containers.all() {
+                entries.push(ui::MenuEntry {
+                    label: SharedString::from(format!("Новая вкладка: {}", container.name())),
+                    marked: true,
+                    accent: to_slint_color(container.color()),
+                });
+            }
+            entries
+        };
+        if let Some(ui) = self.ui() {
+            let model: ModelRc<ui::MenuEntry> = ModelRc::new(VecModel::from(entries));
+            ui.set_menu_entries(model);
+        }
+    }
+
+    pub fn toggle_menu(&self) {
+        let Some(ui) = self.ui() else { return };
+        ui.set_menu_open(!ui.get_menu_open());
+    }
+
+    pub fn close_menu(&self) {
+        if let Some(ui) = self.ui() {
+            if ui.get_menu_open() {
+                ui.set_menu_open(false);
+            }
+        }
+    }
+
+    /// Index 0 is the unnamed session; the rest follow `ContainerStore::all`.
+    pub fn select_menu_entry(&self, index: usize) {
+        let container = {
+            let state = self.state.borrow();
+            if index == 0 {
+                ContainerId::DEFAULT
+            } else {
+                match state.containers.all().get(index - 1) {
+                    Some(container) => container.id(),
+                    None => return,
+                }
+            }
+        };
+        self.open_tab_in(container, NEW_TAB_URL);
     }
 
     fn on_context_initialized(&self) {
@@ -320,7 +433,9 @@ impl Shell {
         let window = ui.window();
         let scale = window.scale_factor();
         let size = window.size();
-        let chrome = (ui.get_chrome_height() * scale).round().max(0.0) as i32;
+        let chrome = ((ui.get_chrome_height() + ui.get_popup_height()) * scale)
+            .round()
+            .max(0.0) as i32;
         // `Window::size` is a physical size (u32); CEF rectangles are c_int.
         let viewport = Viewport {
             x: 0,
@@ -607,10 +722,18 @@ impl Shell {
                 .manager
                 .tabs()
                 .iter()
-                .map(|tab| ui::TabItem {
-                    title: SharedString::from(tab.display_title()),
-                    active: Some(tab.id()) == active,
-                    loading: tab.is_loading(),
+                .map(|tab| {
+                    let (marked, color) = match state.containers.color_for(tab.container()) {
+                        Some(color) => (true, to_slint_color(color)),
+                        None => (false, slint::Color::TRANSPARENT),
+                    };
+                    ui::TabItem {
+                        title: SharedString::from(tab.display_title()),
+                        active: Some(tab.id()) == active,
+                        loading: tab.is_loading(),
+                        container_marked: marked,
+                        container_color: color,
+                    }
                 })
                 .collect()
         };
@@ -620,6 +743,11 @@ impl Shell {
         let model: ModelRc<ui::TabItem> = ModelRc::new(VecModel::from(items));
         ui.set_tabs(model);
     }
+}
+
+/// `argentum_core` colours are plain RGB; Slint wants its own type.
+fn to_slint_color(color: Color) -> slint::Color {
+    slint::Color::from_rgb_u8(color.r, color.g, color.b)
 }
 
 impl Default for Shell {
@@ -807,6 +935,10 @@ wrap_client! {
             Some(ArgentumLoadHandler::new(self.shell.clone(), self.tab_id))
         }
 
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(ArgentumFocusHandler::new(self.shell.clone()))
+        }
+
         #[cfg(target_os = "windows")]
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(ArgentumKeyboardHandler::new(self.shell.clone()))
@@ -882,6 +1014,21 @@ wrap_load_handler! {
                 can_go_back != 0,
                 can_go_forward != 0,
             );
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct ArgentumFocusHandler {
+        shell: Shell,
+    }
+
+    impl FocusHandler {
+        /// Clicking the page means the menu was dismissed the way a user
+        /// expects; the child window cannot be painted over, so Slint cannot
+        /// close it from a click of its own.
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            self.shell.close_menu();
         }
     }
 }
