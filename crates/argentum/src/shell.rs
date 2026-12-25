@@ -186,7 +186,9 @@ impl Shell {
             };
             let tab = state.manager.get(id);
             let url = tab.map(|tab| tab.url().to_string()).unwrap_or_default();
-            let container = tab.map(|tab| tab.container()).unwrap_or(ContainerId::DEFAULT);
+            let container = tab
+                .map(|tab| tab.container())
+                .unwrap_or(ContainerId::DEFAULT);
             state.pending.push_back(PendingTab {
                 id: id.get(),
                 url,

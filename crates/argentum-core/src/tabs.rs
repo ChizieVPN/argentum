@@ -225,11 +225,7 @@ impl TabManager {
     }
 
     /// Opens a tab in the background inside `container`.
-    pub fn open_background_in(
-        &mut self,
-        container: ContainerId,
-        url: impl Into<String>,
-    ) -> TabId {
+    pub fn open_background_in(&mut self, container: ContainerId, url: impl Into<String>) -> TabId {
         let id = self.alloc_id();
         let tab = Tab {
             id,
@@ -688,7 +684,10 @@ mod tests {
     fn tabs_default_to_the_unnamed_session() {
         let mut manager = TabManager::new();
         let id = manager.open("https://a.test");
-        assert_eq!(manager.get(id).map(Tab::container), Some(ContainerId::DEFAULT));
+        assert_eq!(
+            manager.get(id).map(Tab::container),
+            Some(ContainerId::DEFAULT)
+        );
     }
 
     #[test]
@@ -717,7 +716,10 @@ mod tests {
         };
         manager.open("https://a.test");
         let background = manager.open_background_in(work, "https://b.test");
-        assert_eq!(manager.active_id().map(|id| id.get() != background.get()), Some(true));
+        assert_eq!(
+            manager.active_id().map(|id| id.get() != background.get()),
+            Some(true)
+        );
         assert_eq!(manager.get(background).map(Tab::container), Some(work));
     }
 

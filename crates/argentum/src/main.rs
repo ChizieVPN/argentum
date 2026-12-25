@@ -163,4 +163,3 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
 
     ui.run()
 }
-

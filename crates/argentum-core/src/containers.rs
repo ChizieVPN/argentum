@@ -149,7 +149,9 @@ impl ContainerStore {
 
     /// Looks a container up by exact name.
     pub fn find_by_name(&self, name: &str) -> Option<&Container> {
-        self.containers.iter().find(|container| container.name == name)
+        self.containers
+            .iter()
+            .find(|container| container.name == name)
     }
 
     /// Every named container, in creation order.
@@ -222,7 +224,10 @@ mod tests {
         let b = store.create("Shop", Color::new(0xff, 0x7c, 0xe5));
         assert_eq!(store.storage_key(a), format!("container-{}", a.get()));
         assert_ne!(store.storage_key(a), store.storage_key(b));
-        assert_ne!(store.storage_key(a), store.storage_key(ContainerId::DEFAULT));
+        assert_ne!(
+            store.storage_key(a),
+            store.storage_key(ContainerId::DEFAULT)
+        );
     }
 
     #[test]
