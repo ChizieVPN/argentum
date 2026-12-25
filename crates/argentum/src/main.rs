@@ -13,6 +13,7 @@
 )]
 
 mod shell;
+mod theme;
 
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use shell::{ArgentumApp, Shell};
 use slint::{CloseRequestResponse, ComponentHandle};
 
 /// First page of the session. A real start page arrives with the omnibox (M0c).
-const START_URL: &str = "https://example.com/";
+const START_URL: &str = shell::NEW_TAB_URL;
 
 /// How often CEF's message loop is pumped from the Slint event loop.
 const PUMP_INTERVAL: Duration = Duration::from_millis(8);
@@ -87,7 +88,7 @@ fn main() {
     }
 
     // Our references must be gone before CEF shuts its global objects down.
-    shell.forget_browser();
+    shell.forget_browsers();
     shutdown();
 }
 
@@ -113,8 +114,23 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
     });
     ui.on_viewport_changed({
         let shell = shell.clone();
-        move || shell.sync_viewport()
+        move || shell.sync_layout()
     });
+    ui.on_activate_tab({
+        let shell = shell.clone();
+        move |index| shell.activate_tab(index.max(0) as usize)
+    });
+    ui.on_close_tab({
+        let shell = shell.clone();
+        move |index| shell.close_tab(index.max(0) as usize)
+    });
+    ui.on_new_tab({
+        let shell = shell.clone();
+        move || shell.open_tab(shell::NEW_TAB_URL)
+    });
+
+    // The chrome follows the system colour scheme, read once at startup.
+    ui.set_dark(theme::is_dark());
 
     // Closing the window must close the browser first; Slint stays quiet until
     // CEF has released it (`on_before_close` quits the event loop).
