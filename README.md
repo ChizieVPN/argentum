@@ -27,7 +27,7 @@
 | `history` | история с **frecency**-ранжированием (свежесть × `ln(1 + визиты)`) и приоритетом совпадения: хост > URL > заголовок |
 | `bookmarks` | закладки: `Ctrl+D` (toggle), папки, поиск, массовый импорт с дедупликацией |
 | `chrome_import` | импорт закладок из профиля Chrome (`Bookmarks`, JSON) и из HTML-экспорта (`chrome://bookmarks` → Export) |
-| `shortcuts` | раскладка горячих клавиш 1:1 как в Chrome, с заменой `Ctrl` → `Cmd` на macOS (`Ctrl+Tab` остаётся `Ctrl`) |
+| `shortcuts` | раскладка горячих клавиш 1:1 как в Chrome, с заменой `Ctrl` → `Cmd` на macOS (`Ctrl+Tab` остаётся `Ctrl`); сборка под macOS отложена |
 
 `crates/argentum-cli` — временная консольная обвязка, чтобы проверять ядро
 руками. Она исчезнет, когда появится CEF-оболочка.
@@ -96,8 +96,10 @@ argentum/
 ├── crates/
 │   ├── argentum-core/     # чистая логика, без CEF -> быстрые юнит-тесты
 │   └── argentum-cli/      # временная консольная обвязка
+├── docs/
+│   └── ui-architecture.md # разбор вариантов UI и рекомендация по стеку
 └── .github/workflows/
-    ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu/macos/windows)
+    ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu, windows)
     └── cef.yml            # сборка CEF-оболочки, только workflow_dispatch
 ```
 
@@ -113,14 +115,14 @@ CEF-оболочка (`crates/argentum`, этап M0) должна остать�
 | **M0** | Каркас CEF-оболочки: `cef::execute_process`, окно, `BrowserView`, адресная строка, навигация, кнопки назад/вперёд/обновить. UI — отдельный слой (`slint`) | Запускается и открывает `https://example.com` |
 | **M1** | Вкладки поверх `TabManager`, омнибокс с подсказками из `History::search`, хоткеи из `shortcuts`, сохранение сессии | Повседневное использование |
 | **M2** | Закладки, скачивания, настройки, **импорт из Chrome одним кликом**, блокировщик рекламы через `on_before_resource_load` (правила в формате ABP) | Дифференциатор «быстрее Chrome» |
-| **M3** | Иконка, CI-сборки под три ОС, GitHub Releases, README со скриншотами | Релиз для скачивания |
+| **M3** | Иконка, CI-сборки под Windows и Linux, GitHub Releases, README со скриншотами | Релиз для скачивания |
 
 Сборка CEF-оболочки — это первое, что сломается на новой машине: crate `cef`
 сам скачивает binary distribution CEF (сотни МБ, десятки минут). Нужны:
 
 - **Linux**: `sudo apt install cmake build-essential libgtk-3-dev libnss3-dev libpulse-dev libasound2-dev`
 - **Windows**: MSVC toolchain + CMake
-- **macOS**: Xcode CLI tools + CMake (`xcode-select --install`)
+- **macOS**: пока не цель (Xcode CLI tools + CMake, когда вернёмся — `xcode-select --install`)
 
 ## Лицензия
 
