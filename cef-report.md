@@ -1,10 +1,10 @@
 # CEF build report
 
-- commit: `cf696c718bc0691356af30bfbd22af62218a172a`
-- date: 2026-12-25T18:03:50Z
+- commit: `d1f306446b5cf903446b72113ac79c878af9fda9`
+- date: 2026-12-25T18:08:29Z
 - metadata exit: **0**
 - ui (clippy) exit: **0**
-- shell (clippy) exit: **101**
+- shell (clippy) exit: **0**
 
 ## cargo metadata
 ```
@@ -15,74 +15,13 @@
 ## argentum-ui
 ```
 [1m[92m   Compiling[0m argentum-ui v0.1.0 (D:\a\argentum\argentum\crates\argentum-ui)
-[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 4.44s
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 4.36s
 ```
 
 ## argentum (CEF shell)
 ```
-[1m[92m   Compiling[0m aws-lc-sys v0.48.0
 [1m[92m   Compiling[0m argentum-ui v0.1.0 (D:\a\argentum\argentum\crates\argentum-ui)
 [1m[92m    Checking[0m argentum-core v0.1.0 (D:\a\argentum\argentum\crates\argentum-core)
-[1m[92m   Compiling[0m aws-lc-rs v1.20.0
-[1m[92m   Compiling[0m rustls v0.23.49
-[1m[92m   Compiling[0m rustls-webpki v0.103.17
-[1m[92m   Compiling[0m ureq v3.6.0
-[1m[92m   Compiling[0m download-cef v3.0.1
-[1m[92m   Compiling[0m cef-dll-sys v158.1.1+158.0.7
-[1m[92m    Checking[0m cef v158.1.1+158.0.7
 [1m[92m    Checking[0m argentum v0.1.0 (D:\a\argentum\argentum\crates\argentum)
-[1m[91merror[E0425][0m[1m[97m: cannot find type `cef_window_handle_t` in this scope[0m
-   [1m[96m--> [0mcrates\argentum\src\shell.rs:275:32
-    [1m[96m|[0m
-[1m[96m275[0m [1m[96m|[0m fn resize_child_window(handle: cef_window_handle_t, rect: &Viewport) {
-    [1m[96m|[0m                                [1m[91m^^^^^^^^^^^^^^^^^^^[0m [1m[91mnot found in this scope[0m
-
-[1m[91merror[E0433][0m[1m[97m: cannot find type `ArgentumApp` in this scope[0m
-  [1m[96m--> [0mcrates\argentum\src\main.rs:60:19
-   [1m[96m|[0m
-[1m[96m60[0m [1m[96m|[0m     let mut app = ArgentumApp::new(shell.clone());
-   [1m[96m|[0m                   [1m[91m^^^^^^^^^^^[0m [1m[91muse of undeclared type `ArgentumApp`[0m
-   [1m[96m|[0m
-[1m[96mhelp[0m: consider importing this struct
-   [1m[96m|[0m
-[1m[96m17[0m [92m+ use crate::shell::ArgentumApp;[0m
-   [1m[96m|[0m
-
-[1m[91merror[E0605][0m[1m[97m: non-primitive cast: `isize` as `cef::cef_dll_sys::HWND`[0m
-   [1m[96m--> [0mcrates\argentum\src\shell.rs:253:18
-    [1m[96m|[0m
-[1m[96m253[0m [1m[96m|[0m             Some(win32.hwnd.get() as sys::cef_window_handle_t)
-    [1m[96m|[0m                  [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91man `as` expression can only be used to convert between primitive types or to coerce to a specific trait object[0m
-
-[1m[91merror[E0599][0m[1m[97m: no method named `is_null` found for struct `cef::cef_dll_sys::HWND` in the current scope[0m
-   [1m[96m--> [0mcrates\argentum\src\shell.rs:263:12
-    [1m[96m|[0m
-[1m[96m263[0m [1m[96m|[0m     handle.is_null()
-    [1m[96m|[0m            [1m[91m^^^^^^^[0m [1m[91mmethod not found in `cef::cef_dll_sys::HWND`[0m
-    [1m[96m|[0m
-[1m[96mhelp[0m: one of the expressions' fields has a method of the same name
-    [1m[96m|[0m
-[1m[96m263[0m [1m[96m| [0m    handle.[92m0.[0mis_null()
-    [1m[96m|[0m            [92m++[0m
-
-[1m[91merror[E0507][0m[1m[97m: cannot move out of dereference of `std::cell::Ref<'_, shell::State>`[0m
-   [1m[96m--> [0mcrates\argentum\src\shell.rs:123:24
-    [1m[96m|[0m
-[1m[96m123[0m [1m[96m|[0m         let viewport = self.state.borrow().viewport;
-    [1m[96m|[0m                        [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mmove occurs because value has type `cef::Rect`, which does not implement the `Copy` trait[0m
-    [1m[96m|[0m
-[1m[96mhelp[0m: consider borrowing here
-    [1m[96m|[0m
-[1m[96m123[0m [1m[96m| [0m        let viewport = [92m&[0mself.state.borrow().viewport;
-    [1m[96m|[0m                        [92m+[0m
-[1m[96mhelp[0m: consider cloning the value if the performance cost is acceptable
-    [1m[96m|[0m
-[1m[96m123[0m [1m[96m| [0m        let viewport = self.state.borrow().viewport[92m.clone()[0m;
-    [1m[96m|[0m                                                    [92m++++++++[0m
-
-[1m[97mSome errors have detailed explanations: E0425, E0433, E0507, E0599, E0605.[0m
-[1m[97mFor more information about an error, try `rustc --explain E0425`.[0m
-[1m[91merror[0m: could not compile `argentum` (bin "argentum") due to 5 previous errors
-[1m[93mwarning[0m: build failed, waiting for other jobs to finish...
-[1m[91merror[0m: could not compile `argentum` (bin "argentum" test) due to 5 previous errors
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 2.63s
 ```
