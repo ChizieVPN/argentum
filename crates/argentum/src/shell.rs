@@ -82,7 +82,7 @@ impl Shell {
     fn apply_viewport(&self) {
         let (browser, viewport) = {
             let state = self.state.borrow();
-            (state.browser.clone(), state.viewport)
+            (state.browser.clone(), state.viewport.clone())
         };
         let Some(browser) = browser else { return };
         let Some(host) = browser.host() else { return };
@@ -120,7 +120,7 @@ impl Shell {
         };
         assert_ui_thread("browser_host_create_browser");
 
-        let viewport = self.state.borrow().viewport;
+        let viewport = self.state.borrow().viewport.clone();
         let mut client = ArgentumClient::new(self.clone());
         let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
             .set_as_child(parent, &viewport);
@@ -145,7 +145,10 @@ impl Shell {
     fn on_browser_created(&self, browser: Option<&mut Browser>) {
         let Some(browser) = browser.cloned() else { return };
         self.state.borrow_mut().browser = Some(browser);
-        self.sync_viewport();
+        // CEF is still finishing window creation inside this callback, so the
+        // child window is positioned on the next event-loop iteration instead.
+        let shell = self.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || shell.sync_viewport());
     }
 
     fn on_browser_closed(&self) {
@@ -250,7 +253,8 @@ fn native_parent_handle(ui: &ui::MainWindow) -> Option<sys::cef_window_handle_t>
     match raw {
         #[cfg(target_os = "windows")]
         raw_window_handle::RawWindowHandle::Win32(win32) => {
-            Some(win32.hwnd.get() as sys::cef_window_handle_t)
+            // `cef-dll-sys` declares its own opaque `HWND`, hence the cast.
+            Some(sys::HWND(win32.hwnd.get() as *mut sys::HWND__))
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
         raw_window_handle::RawWindowHandle::Xlib(xlib) => Some(xlib.window as sys::cef_window_handle_t),
@@ -260,7 +264,7 @@ fn native_parent_handle(ui: &ui::MainWindow) -> Option<sys::cef_window_handle_t>
 
 #[cfg(target_os = "windows")]
 fn handle_is_null(handle: sys::cef_window_handle_t) -> bool {
-    handle.is_null()
+    handle.0.is_null()
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -269,17 +273,19 @@ fn handle_is_null(handle: sys::cef_window_handle_t) -> bool {
 }
 
 /// Moves and resizes the CEF child window to match the page area of the Slint
-/// window. CEF knows about the new size through `was_resized`; the window itself
-/// has to be repositioned by the embedder.
+/// window. CEF learns about the new size through `was_resized`; the window
+/// itself has to be repositioned by the embedder.
 #[cfg(target_os = "windows")]
-fn resize_child_window(handle: cef_window_handle_t, rect: &Viewport) {
+fn resize_child_window(handle: sys::cef_window_handle_t, rect: &Viewport) {
+    use std::ffi::c_void;
+
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
     // SAFETY: `handle` is the child window CEF created inside our Slint window,
     // and it stays alive for as long as the browser does.
     unsafe {
         SetWindowPos(
-            handle,
+            handle.0.cast::<c_void>(),
             std::ptr::null_mut(),
             rect.x,
             rect.y,
@@ -290,8 +296,8 @@ fn resize_child_window(handle: cef_window_handle_t, rect: &Viewport) {
     }
 }
 
-/// X11 embedding uses the same CEF call, but the geometry plumbing is only
-/// verified on Windows for now (M0 is Windows-first).
+/// X11 embedding goes through the same CEF API, but the geometry plumbing is
+/// only verified on Windows for now (M0 is Windows-first).
 #[cfg(not(target_os = "windows"))]
 fn resize_child_window(_handle: sys::cef_window_handle_t, _rect: &Viewport) {}
 

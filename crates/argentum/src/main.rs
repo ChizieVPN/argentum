@@ -19,7 +19,7 @@ use std::time::Duration;
 use argentum_ui as ui;
 use cef::*;
 use slint::{ComponentHandle, CloseRequestResponse};
-use shell::Shell;
+use shell::{ArgentumApp, Shell};
 
 /// First page of the session. A real start page arrives with the omnibox (M0c).
 const START_URL: &str = "https://example.com/";

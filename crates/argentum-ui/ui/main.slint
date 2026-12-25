@@ -10,7 +10,7 @@
 
 component ToolButton inherits Rectangle {
     in property <image> icon;
-    in property <bool> enabled: true;
+    in property <bool> is-enabled: true;
     in property <color> hover-color: #e3e2e6;
     in property <color> pressed-color: #d5d3d9;
     callback clicked();
@@ -18,26 +18,23 @@ component ToolButton inherits Rectangle {
     width: 34px;
     height: 30px;
     border-radius: 6px;
-    background: !root.enabled ? transparent
-        : touch.pressed ? root.pressed-color
-        : touch.has-hover ? root.hover-color
-        : transparent;
+    background: (!root.is-enabled) ? transparent
+        : (touch.pressed ? root.pressed-color
+        : (touch.has-hover ? root.hover-color
+        : transparent));
 
-    VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
-            alignment: center;
-            Image {
-                source: root.icon;
-                width: 16px;
-                height: 16px;
-                opacity: root.enabled ? 0.9 : 0.3;
-            }
-        }
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        image-fit: contain;
+        opacity: root.is-enabled ? 0.9 : 0.3;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
     }
 
     touch := TouchArea {
-        enabled: root.enabled;
+        enabled: root.is-enabled;
         mouse-cursor: pointer;
         clicked => {
             root.clicked();
@@ -113,7 +110,7 @@ export component MainWindow inherits Window {
 
                         ToolButton {
                             icon: @image-url("icons/back.svg");
-                            enabled: root.can-go-back;
+                            is-enabled: root.can-go-back;
                             clicked => {
                                 root.go-back();
                             }
@@ -121,7 +118,7 @@ export component MainWindow inherits Window {
 
                         ToolButton {
                             icon: @image-url("icons/forward.svg");
-                            enabled: root.can-go-forward;
+                            is-enabled: root.can-go-forward;
                             clicked => {
                                 root.go-forward();
                             }
@@ -156,6 +153,8 @@ export component MainWindow inherits Window {
                                     source: @image-url("icons/shield.svg");
                                     width: 13px;
                                     height: 15px;
+                                    image-fit: contain;
+                                    horizontal-stretch: 0;
                                     opacity: 0.75;
                                 }
 
@@ -175,6 +174,8 @@ export component MainWindow inherits Window {
                                     source: @image-url("icons/star.svg");
                                     width: 14px;
                                     height: 14px;
+                                    image-fit: contain;
+                                    horizontal-stretch: 0;
                                     opacity: 0.55;
                                 }
                             }
@@ -184,7 +185,7 @@ export component MainWindow inherits Window {
                         // stays at the far right. Enabled in M1.
                         ToolButton {
                             icon: @image-url("icons/menu.svg");
-                            enabled: false;
+                            is-enabled: false;
                         }
                     }
                 }
