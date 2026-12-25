@@ -50,7 +50,12 @@ cargo run -p argentum-cli -- "rust browser"
 
 Запуск самой оболочки тянет CEF (сотни МБ, нужны MSVC + CMake + Ninja), поэтому
 она вынесена из `default-members` и собирается явно — пошагово, с типичными
-ошибками: [docs/build-windows.md](docs/build-windows.md).
+ошибками: [docs/build-windows.md](docs/build-windows.md). Проверить тулчейн
+до долгой сборки:
+
+```powershell
+.\scripts\check-prereqs.ps1 -Install
+```
 
 ```powershell
 cargo run -p argentum        # окно Argentum + https://example.com

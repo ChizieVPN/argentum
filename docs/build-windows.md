@@ -35,7 +35,14 @@
 4. **Исключение в Defender** для папки `target` и кэша CEF — иначе каждая
    инкрементальная сборка будет в разы медленнее.
 
-Свободного места: ~5 ГБ (CEF-дистрибутив + `libcef_dll_wrapper` + `target`).
+Свободного места: ~6 ГБ (CEF-дистрибутив + `libcef_dll_wrapper` + `target`).
+
+Проверить всё это одной командой (и при желании сразу доустановить, что забыто):
+
+```powershell
+.\scripts\check-prereqs.ps1            # только проверка
+.\scripts\check-prereqs.ps1 -Install   # доставит CMake и Ninja через winget
+```
 
 ## Сборка и запуск
 
@@ -50,7 +57,9 @@ cargo run -p argentum            # сама оболочка, первый ра�
 
 1. crate `cef-dll-sys` скачивает binary distribution CEF (несколько сотен МБ,
    версия берётся из `Cargo.toml` — сейчас `158.1.1+158.0.7`);
-2. CMake собирает `libcef_dll_wrapper` из исходников (десятки минут на первый раз);
+2. **CMake с генератором Ninja** собирает `libcef_dll_wrapper` из исходников
+   (десятки минут на первый раз). Оба инструмента должны быть в `PATH` — Rust
+   компилятор MSVC находит сам, а cmake и ninja нет;
 3. runtime-файлы CEF (`libcef.dll`, `chrome_elf.dll`, `icudtl.dat`, `*.pak`,
    `locales/`) копируются рядом с `argentum.exe` в `target\debug\`;
 4. запускается окно Argentum.
@@ -114,7 +123,8 @@ Personal и Work.
 
 | Симптом | Причина и что делать |
 |---|---|
-| `failed to find cmake` / `ninja: not found` | Build Tools без CMake/Ninja — доустановить в Visual Studio Installer или `winget install Kitware.CMake Ninja-build.Ninja` |
+| `failed to execute command: program not found` + `is \`cmake\` not installed?` (после ~20 минут сборки) | MSVC найден (Rust находит его сам), а **cmake нет в PATH**. Поставить: `winget install --id Kitware.CMake -e` и `winget install --id Ninja-build.Ninja -e`, затем **закрыть и открыть терминал** (PATH обновится) и проверить `cmake --version` |
+| `failed to find cmake` / `ninja: not found` | см. строку выше или компонент «C++ CMake tools for Windows» в Visual Studio Installer |
 | `libcef_dll_wrapper` падает на компиляции | Не тот toolchain: нужен `stable-x86_64-pc-windows-msvc`, не `gnu` |
 | `The specified path, file name, or both are too long` | Не включён `LongPathsEnabled` (см. выше) или проект лежит в глубокой папке — перенести ближе к корню диска |
 | Окно есть, страница белая | Открой `target\debug\argentum.exe` из проводника (не через `cargo run`) и посмотри консоль: CEF пишет `debug.log` рядом с exe |
