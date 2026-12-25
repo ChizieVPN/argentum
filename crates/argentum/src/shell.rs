@@ -525,7 +525,9 @@ impl Shell {
     ) {
         if let Some(id) = self.find_tab(tab_id) {
             let mut state = self.state.borrow_mut();
-            state.manager.set_loading(id, is_loading);
+            if let Some(tab) = state.manager.get_mut(id) {
+                tab.set_loading(is_loading);
+            }
         }
         if self.is_active(tab_id) {
             if let Some(ui) = self.ui() {
@@ -885,6 +887,11 @@ wrap_load_handler! {
 }
 
 #[cfg(target_os = "windows")]
+fn event_flag(flag: sys::cef_event_flags_t) -> u32 {
+    flag.0 as u32
+}
+
+#[cfg(target_os = "windows")]
 wrap_keyboard_handler! {
     struct ArgentumKeyboardHandler {
         shell: Shell,
@@ -902,9 +909,11 @@ wrap_keyboard_handler! {
             if event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
-            let ctrl = event.modifiers & (sys::EVENTFLAG_CONTROL_DOWN.0 as u32) != 0;
-            let shift = event.modifiers & (sys::EVENTFLAG_SHIFT_DOWN.0 as u32) != 0;
-            let alt = event.modifiers & (sys::EVENTFLAG_ALT_DOWN.0 as u32) != 0;
+            // The flags live as associated constants of the newtype; the
+            // bindings only export the legacy `EVENTFLAG_*` names.
+            let ctrl = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN) != 0;
+            let shift = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN) != 0;
+            let alt = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN) != 0;
             if !self.shell.handle_shortcut(event.windows_key_code, ctrl, shift, alt) {
                 return 0;
             }
