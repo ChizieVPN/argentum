@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argentum</title>
+<!--
+  Start page of Argentum (M0c). It is a plain file on disk:
+  %LOCALAPPDATA%\Argentum\pages\start.html, refreshed on every launch.
+  The search box posts straight to the search engine, so it works without any
+  IPC with the browser chrome. When argentum:// pages land, this file becomes
+  the fallback, not the primary start page.
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f9f9fb;
+    --fg: #15141a;
+    --muted: #6b6a75;
+    --card: #ffffff;
+    --border: #d9d7d3;
+    --accent: #0060df;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1b22;
+      --fg: #fbfbfe;
+      --muted: #a2a1ab;
+      --card: #2b2a33;
+      --border: #52525e;
+      --accent: #0df;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  main { width: min(620px, 88vw); }
+  h1 {
+    margin: 0 0 4px;
+    font-size: 34px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  p.tagline { margin: 0 0 28px; color: var(--muted); font-size: 14px; }
+  form { display: flex; gap: 8px; }
+  input[type="search"] {
+    flex: 1;
+    padding: 12px 16px;
+    font-size: 15px;
+    color: var(--fg);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    outline: none;
+  }
+  input[type="search"]:focus { border-color: var(--accent); }
+  button {
+    padding: 12px 18px;
+    font-size: 15px;
+    color: #fff;
+    background: var(--accent);
+    border: 0;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  ul.hints {
+    margin: 28px 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.9;
+  }
+  ul.hints kbd {
+    padding: 1px 6px;
+    font-family: inherit;
+    color: var(--fg);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Argentum</h1>
+  <p class="tagline">Быстрый браузер на Chromium и Rust. Поиск или адрес — в строку ниже.</p>
+
+  <form action="https://www.google.com/search" method="get">
+    <input type="search" name="q" placeholder="Поиск в интернете" autofocus>
+    <button type="submit">Найти</button>
+  </form>
+
+  <ul class="hints">
+    <li><kbd>Ctrl</kbd> + <kbd>L</kbd> — перейти в адресную строку</li>
+    <li><kbd>Ctrl</kbd> + <kbd>T</kbd> — новая вкладка, <kbd>Ctrl</kbd> + <kbd>W</kbd> — закрыть</li>
+    <li>Кнопка «+» в панели — новая вкладка в контейнере (Personal, Work): один сайт, разные аккаунты</li>
+  </ul>
+</main>
+</body>
+</html>

@@ -50,7 +50,12 @@ cargo run -p argentum-cli -- "rust browser"
 
 Запуск самой оболочки тянет CEF (сотни МБ, нужны MSVC + CMake + Ninja), поэтому
 она вынесена из `default-members` и собирается явно — пошагово, с типичными
-ошибками: [docs/build-windows.md](docs/build-windows.md).
+ошибками: [docs/build-windows.md](docs/build-windows.md). Проверить тулчейн
+до долгой сборки:
+
+```powershell
+.\scripts\check-prereqs.ps1 -Install
+```
 
 ```powershell
 cargo run -p argentum        # окно Argentum + https://example.com
@@ -121,6 +126,7 @@ argentum/
 │   └── argentum-cli/      # временная консольная обвязка
 ├── docs/
 │   ├── build-windows.md   # сборка оболочки: тулчейн, ошибки, что ожидать
+│   ├── installer.md       # план установщика: варианты, размеры, подпись
 │   └── ui-architecture.md # разбор вариантов UI и принятое решение
 └── .github/workflows/
     ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu, windows)
@@ -142,7 +148,7 @@ argentum/
 | **M0c** | Контейнеры: сессии на вкладку (`RequestContext` + свой `cache_path` на контейнер), цветная метка в панели, меню «новая вкладка в контейнере» | Два аккаунта одного сайта в одном окне ✅ |
 | **M1** | Перетаскивание вкладок, омнибокс с подсказками из `History::search`, окно-хук для хоткеев из `shortcuts`, сохранение сессии, управление контейнерами (создание/удаление), иконка в трее | Повседневное использование |
 | **M2** | Закладки, скачивания, настройки, **импорт из Chrome одним кликом**, блокировщик рекламы через `on_before_resource_load` (правила в формате ABP) | Дифференциатор «быстрее Chrome» |
-| **M3** | Иконка, CI-сборки под Windows и Linux, GitHub Releases, README со скриншотами | Релиз для скачивания |
+| **M3** | Иконка, установщик Inno Setup (per-user, без UAC) и портативный zip, CI-сборки под Windows и Linux, GitHub Releases, README со скриншотами. План и честные цены — [docs/installer.md](docs/installer.md) | Релиз для скачивания |
 
 Сборка CEF-оболочки — это первое, что сломается на новой машине: crate `cef`
 сам скачивает binary distribution CEF (сотни МБ, десятки минут) и собирает

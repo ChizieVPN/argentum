@@ -23,9 +23,6 @@ use cef::*;
 use shell::{ArgentumApp, Shell};
 use slint::{CloseRequestResponse, ComponentHandle};
 
-/// First page of the session. A real start page arrives with the omnibox (M0c).
-const START_URL: &str = shell::NEW_TAB_URL;
-
 /// How often CEF's message loop is pumped from the Slint event loop.
 const PUMP_INTERVAL: Duration = Duration::from_millis(8);
 
@@ -151,7 +148,7 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
 
     slint::Timer::single_shot(FIRST_FRAME_DELAY, {
         let shell = shell.clone();
-        move || shell.start(START_URL)
+        move || shell.start()
     });
 
     let pump = slint::Timer::default();

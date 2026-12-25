@@ -27,8 +27,30 @@ use cef::*;
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-/// Page opened by the "+" button and `Ctrl+T` until M0c adds a start page.
-pub const NEW_TAB_URL: &str = "https://example.com/";
+/// The start page ships inside the binary and is written to
+/// `%LOCALAPPDATA%\Argentum\pages\start.html` on every launch, so it updates
+/// together with the app. `argentum://` pages replace it later.
+const START_PAGE_HTML: &str = include_str!("../pages/start.html");
+
+/// Used when the start page cannot be written to disk.
+const FALLBACK_URL: &str = "https://example.com/";
+
+/// Writes the bundled start page and returns its `file://` URL.
+fn install_start_page() -> String {
+    let directory = paths::pages_dir();
+    let path = directory.join("start.html");
+    match std::fs::create_dir_all(&directory).and_then(|()| std::fs::write(&path, START_PAGE_HTML))
+    {
+        Ok(()) => paths::file_url(&path),
+        Err(error) => {
+            eprintln!(
+                "argentum: cannot write the start page to {}: {error}",
+                path.display()
+            );
+            FALLBACK_URL.to_string()
+        }
+    }
+}
 
 /// Page area in physical pixels, in window-client coordinates.
 type Viewport = Rect;
@@ -57,6 +79,8 @@ struct State {
     context_ready: bool,
     /// The window is going away: browsers close one by one, then Slint quits.
     shutting_down: bool,
+    /// `file://` URL of the bundled start page.
+    start_page: String,
 }
 
 /// Handle shared by the Slint callbacks and every CEF handler.
@@ -83,6 +107,7 @@ impl Shell {
                 },
                 context_ready: false,
                 shutting_down: false,
+                start_page: install_start_page(),
             })),
         }
     }
@@ -94,15 +119,22 @@ impl Shell {
 
     /// The window is on screen: open the first tab. Its browser is created as
     /// soon as CEF reports its request context.
-    pub fn start(&self, url: &str) {
-        self.open_tab(url);
+    pub fn start(&self) {
+        self.new_tab();
+    }
+
+    /// Opens a tab on the start page in the default session.
+    pub fn new_tab(&self) {
+        let url = self.start_page_url();
+        self.open_tab_in(ContainerId::DEFAULT, &url);
+    }
+
+    /// `file://` URL of the start page.
+    pub fn start_page_url(&self) -> String {
+        self.state.borrow().start_page.clone()
     }
 
     // ── tabs ──────────────────────────────────────────────────────────────
-
-    pub fn open_tab(&self, url: &str) {
-        self.open_tab_in(ContainerId::DEFAULT, url);
-    }
 
     /// Opens a tab in the foreground inside `container`; a new container gets a
     /// fresh cookie jar on first use.
@@ -352,7 +384,8 @@ impl Shell {
                 }
             }
         };
-        self.open_tab_in(container, NEW_TAB_URL);
+        let url = self.start_page_url();
+        self.open_tab_in(container, &url);
     }
 
     fn on_context_initialized(&self) {
@@ -562,7 +595,7 @@ impl Shell {
 
         match (ctrl, shift, alt, key) {
             (true, true, false, T) => self.reopen_closed_tab(),
-            (true, false, false, T) => self.open_tab(NEW_TAB_URL),
+            (true, false, false, T) => self.new_tab(),
             (true, false, false, W) => self.close_active_tab(),
             (true, false, false, L) => {
                 if let Some(ui) = self.ui() {
