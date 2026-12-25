@@ -47,8 +47,7 @@ fn main() {
     let ret = execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
     if !is_browser_process {
         if ret < 0 {
-            let process_type = cmd_line.switch_value(Some(&switch));
-            eprintln!("argentum: failed to launch the {process_type} process");
+            eprintln!("argentum: failed to launch a CEF subprocess");
         }
         return;
     }

@@ -71,12 +71,10 @@ impl Shell {
         let scale = window.scale_factor();
         let size = window.size();
         let chrome = (ui.get_chrome_height() * scale).round().max(0.0) as i32;
-        let viewport = Viewport {
-            x: 0,
-            y: chrome,
-            width: size.width.max(1),
-            height: (size.height - chrome).max(1),
-        };
+        // `Window::size` is a physical size (u32); CEF rectangles are c_int.
+        let width = size.width.max(1) as i32;
+        let height = (size.height as i32 - chrome).max(1);
+        let viewport = Viewport { x: 0, y: chrome, width, height };
         self.state.borrow_mut().viewport = viewport;
         self.apply_viewport();
     }
@@ -211,7 +209,7 @@ impl Shell {
 
     fn ui(&self) -> Option<ui::MainWindow> {
         let weak = self.state.borrow().ui.clone()?;
-        weak.upgrade().ok()
+        weak.upgrade()
     }
 
     fn on_address_changed(&self, url: &str) {
@@ -246,27 +244,27 @@ impl Default for Shell {
 
 /// The native parent window of the Slint window, in the shape CEF wants:
 /// an `HWND` on Windows, an X11 window id on Linux.
-fn native_parent_handle(ui: &ui::MainWindow) -> Option<cef_window_handle_t> {
+fn native_parent_handle(ui: &ui::MainWindow) -> Option<sys::cef_window_handle_t> {
     let handle = ui.window().window_handle();
     let raw = handle.window_handle().ok()?.as_raw();
     match raw {
         #[cfg(target_os = "windows")]
         raw_window_handle::RawWindowHandle::Win32(win32) => {
-            Some(win32.hwnd.get() as cef_window_handle_t)
+            Some(win32.hwnd.get() as sys::cef_window_handle_t)
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
-        raw_window_handle::RawWindowHandle::Xlib(xlib) => Some(xlib.window as cef_window_handle_t),
+        raw_window_handle::RawWindowHandle::Xlib(xlib) => Some(xlib.window as sys::cef_window_handle_t),
         _ => None,
     }
 }
 
 #[cfg(target_os = "windows")]
-fn handle_is_null(handle: cef_window_handle_t) -> bool {
+fn handle_is_null(handle: sys::cef_window_handle_t) -> bool {
     handle.is_null()
 }
 
 #[cfg(not(target_os = "windows"))]
-fn handle_is_null(handle: cef_window_handle_t) -> bool {
+fn handle_is_null(handle: sys::cef_window_handle_t) -> bool {
     handle == 0
 }
 
@@ -295,7 +293,7 @@ fn resize_child_window(handle: cef_window_handle_t, rect: &Viewport) {
 /// X11 embedding uses the same CEF call, but the geometry plumbing is only
 /// verified on Windows for now (M0 is Windows-first).
 #[cfg(not(target_os = "windows"))]
-fn resize_child_window(_handle: cef_window_handle_t, _rect: &Viewport) {}
+fn resize_child_window(_handle: sys::cef_window_handle_t, _rect: &Viewport) {}
 
 fn assert_ui_thread(what: &str) {
     if currently_on(ThreadId::UI) == 0 {
