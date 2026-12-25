@@ -1,0 +1,23 @@
+[package]
+name = "argentum"
+description = "Argentum browser shell: a Slint window with Chromium (CEF) embedded below the toolbar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "argentum"
+path = "src/main.rs"
+
+[dependencies]
+argentum-core.workspace = true
+argentum-ui.workspace = true
+slint.workspace = true
+cef.workspace = true
+raw-window-handle.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true

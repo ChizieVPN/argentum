@@ -1,0 +1,206 @@
+// Argentum — native browser chrome (M0a).
+//
+// Firefox Proton is the reference: one toolbar row, a pill-shaped address bar,
+// the blocker shield on its left. Everything here is built from primitives so
+// the geometry can be tuned against Firefox screenshots without fighting a
+// widget style.
+//
+// All sizes are logical pixels. The shell multiplies `chrome-height` by the
+// window scale factor and places the CEF view directly below the toolbar.
+
+component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <color> hover-color: #e3e2e6;
+    in property <color> pressed-color: #d5d3d9;
+    callback clicked();
+
+    width: 34px;
+    height: 30px;
+    border-radius: 6px;
+    background: !root.enabled ? transparent
+        : touch.pressed ? root.pressed-color
+        : touch.has-hover ? root.hover-color
+        : transparent;
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                opacity: root.enabled ? 0.9 : 0.3;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: root.window-title;
+    width: 1200px;
+    height: 800px;
+
+    // ── palette ────────────────────────────────────────────────────────────
+    // Firefox Proton light colours as a starting point; the exact shades get
+    // matched against screenshots later.
+    in-out property <color> color-toolbar: #f6f5f4;
+    in-out property <color> color-chrome-border: #d9d7d3;
+    in-out property <color> color-address: #ffffff;
+    in-out property <color> color-text: #15141a;
+    in-out property <color> color-accent: #0060df;
+    in-out property <color> color-page-base: #ffffff;
+
+    // ── state driven from Rust ─────────────────────────────────────────────
+    in-out property <string> window-title: "Argentum";
+    in-out property <string> url-text: "";
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+    in property <bool> is-loading: false;
+    /// Height of the toolbar row; the shell reads this to place the CEF view.
+    in property <length> chrome-height: 40px;
+
+    callback navigate(string);
+    callback go-back();
+    callback go-forward();
+    callback reload-or-stop();
+    /// The page area moved or changed size: reposition the embedded web view.
+    callback viewport-changed();
+
+    /// Ctrl+L: put the caret in the address bar.
+    public function focus-address() {
+        address.focus();
+    }
+
+    changed width => {
+        root.viewport-changed();
+    }
+
+    changed height => {
+        root.viewport-changed();
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ── toolbar ────────────────────────────────────────────────────────
+        Rectangle {
+            height: root.chrome-height;
+            background: root.color-toolbar;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                Rectangle {
+                    height: root.chrome-height - 1px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        spacing: 4px;
+
+                        ToolButton {
+                            icon: @image-url("icons/back.svg");
+                            enabled: root.can-go-back;
+                            clicked => {
+                                root.go-back();
+                            }
+                        }
+
+                        ToolButton {
+                            icon: @image-url("icons/forward.svg");
+                            enabled: root.can-go-forward;
+                            clicked => {
+                                root.go-forward();
+                            }
+                        }
+
+                        ToolButton {
+                            icon: @image-url("icons/reload.svg");
+                            clicked => {
+                                root.reload-or-stop();
+                            }
+                        }
+
+                        // ── address pill ───────────────────────────────────
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: root.color-address;
+                            border-width: 1px;
+                            border-color: address.has-focus ? root.color-accent : root.color-chrome-border;
+                            clip: true;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                spacing: 6px;
+
+                                // Blocker shield. It is a placeholder in M0a:
+                                // the counter and the per-site popup arrive with
+                                // the ad blocker (M2).
+                                Image {
+                                    source: @image-url("icons/shield.svg");
+                                    width: 13px;
+                                    height: 15px;
+                                    opacity: 0.75;
+                                }
+
+                                address := TextInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.url-text;
+                                    color: root.color-text;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => {
+                                        root.navigate(root.url-text);
+                                    }
+                                }
+
+                                Image {
+                                    source: @image-url("icons/star.svg");
+                                    width: 14px;
+                                    height: 14px;
+                                    opacity: 0.55;
+                                }
+                            }
+                        }
+
+                        // Bookmarks bar is hidden by default, so the menu button
+                        // stays at the far right. Enabled in M1.
+                        ToolButton {
+                            icon: @image-url("icons/menu.svg");
+                            enabled: false;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: root.color-chrome-border;
+                }
+            }
+        }
+
+        // ── page area ──────────────────────────────────────────────────────
+        // Covered by the embedded CEF view; the colour shows for the moment
+        // before the first paint.
+        Rectangle {
+            background: root.color-page-base;
+        }
+    }
+}

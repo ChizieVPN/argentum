@@ -1,0 +1,155 @@
+//! Argentum — M0a shell: a Slint window with Chromium (via CEF) embedded below
+//! the toolbar as a native child window.
+//!
+//! Threading model: Slint owns the main thread and its event loop; CEF runs with
+//! `external_message_pump` and is pumped from a Slint timer on that same thread.
+//! Every CEF call therefore happens on CEF's UI thread, which is the main thread,
+//! so no message posting is needed. The cost is a polling pump; it becomes an
+//! idle callback once M1 measures the CPU it burns.
+
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
+mod shell;
+
+use std::time::Duration;
+
+use argentum_ui as ui;
+use cef::*;
+use slint::{ComponentHandle, CloseRequestResponse};
+use shell::Shell;
+
+/// First page of the session. A real start page arrives with the omnibox (M0c).
+const START_URL: &str = "https://example.com/";
+
+/// How often CEF's message loop is pumped from the Slint event loop.
+const PUMP_INTERVAL: Duration = Duration::from_millis(8);
+
+/// Wait for the window manager to actually map the window before asking for its
+/// native handle: the handle is not guaranteed to exist before that.
+const FIRST_FRAME_DELAY: Duration = Duration::from_millis(50);
+
+fn main() {
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+
+    let args = args::Args::new();
+    let Some(cmd_line) = args.as_cmd_line() else {
+        eprintln!("argentum: failed to parse the command line");
+        return;
+    };
+    let switch = CefString::from("type");
+    let is_browser_process = cmd_line.has_switch(Some(&switch)) != 1;
+
+    // Renderer, GPU and utility processes are this same executable re-launched
+    // with `--type=...`; they run the CEF subprocess loop and exit.
+    let ret = execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    if !is_browser_process {
+        if ret < 0 {
+            let process_type = cmd_line.switch_value(Some(&switch));
+            eprintln!("argentum: failed to launch the {process_type} process");
+        }
+        return;
+    }
+    if ret != -1 {
+        eprintln!("argentum: cannot run as the browser process");
+        return;
+    }
+
+    let shell = Shell::new();
+    let mut app = ArgentumApp::new(shell.clone());
+
+    let settings = Settings {
+        // The Chromium sandbox needs the `bootstrap.exe` helper shipped with the
+        // release build (M3); M0a runs without it on purpose.
+        no_sandbox: 1,
+        // Slint owns the main-thread loop; we pump CEF from a timer instead.
+        external_message_pump: 1,
+        // Keep the cache under the user profile so logins survive restarts.
+        cache_path: CefString::from(default_cache_path().to_string_lossy().as_ref()),
+        log_severity: LogSeverity::INFO,
+        ..Default::default()
+    };
+
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    ) != 1
+    {
+        eprintln!("argentum: CEF failed to initialise");
+        return;
+    }
+
+    if let Err(error) = run(&shell) {
+        eprintln!("argentum: {error}");
+    }
+
+    // Our references must be gone before CEF shuts its global objects down.
+    shell.forget_browser();
+    shutdown();
+}
+
+fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
+    let ui = ui::MainWindow::new()?;
+    shell.attach(ui.as_weak());
+
+    ui.on_navigate({
+        let shell = shell.clone();
+        move |text| shell.navigate(text.as_str())
+    });
+    ui.on_go_back({
+        let shell = shell.clone();
+        move || shell.go_back()
+    });
+    ui.on_go_forward({
+        let shell = shell.clone();
+        move || shell.go_forward()
+    });
+    ui.on_reload_or_stop({
+        let shell = shell.clone();
+        move || shell.reload_or_stop()
+    });
+    ui.on_viewport_changed({
+        let shell = shell.clone();
+        move || shell.sync_viewport()
+    });
+
+    // Closing the window must close the browser first; Slint stays quiet until
+    // CEF has released it (`on_before_close` quits the event loop).
+    ui.window().on_close_requested({
+        let shell = shell.clone();
+        move || {
+            shell.close();
+            CloseRequestResponse::HideWindow
+        }
+    });
+
+    ui.show()?;
+
+    slint::Timer::single_shot(FIRST_FRAME_DELAY, {
+        let shell = shell.clone();
+        move || shell.start(START_URL)
+    });
+
+    let pump = slint::Timer::default();
+    pump.start(slint::TimerMode::Repeated, PUMP_INTERVAL, do_message_loop_work);
+
+    ui.run()
+}
+
+/// `%LOCALAPPDATA%\Argentum\cache` on Windows, the XDG cache dir elsewhere.
+fn default_cache_path() -> std::path::PathBuf {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
+            })
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("Argentum").join("cache")
+}
