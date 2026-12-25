@@ -694,10 +694,10 @@ mod tests {
     fn tabs_can_be_opened_in_a_container() {
         let mut manager = TabManager::new();
         let personal = ContainerId::DEFAULT;
-        let work = {
-            let mut store = crate::containers::ContainerStore::with_defaults();
-            store.find_by_name("Work").unwrap().id()
-        };
+        let work = crate::containers::ContainerStore::with_defaults()
+            .find_by_name("Work")
+            .unwrap()
+            .id();
 
         let first = manager.open_in(personal, "https://mail.test");
         let second = manager.open_in(work, "https://mail.test");

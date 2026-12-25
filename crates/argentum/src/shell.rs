@@ -309,7 +309,7 @@ impl Shell {
             let mut entries = vec![ui::MenuEntry {
                 label: SharedString::from("Новая вкладка"),
                 marked: false,
-                accent: slint::Color::TRANSPARENT,
+                accent: transparent(),
             }];
             for container in state.containers.all() {
                 entries.push(ui::MenuEntry {
@@ -727,7 +727,7 @@ impl Shell {
                 .map(|tab| {
                     let (marked, color) = match state.containers.color_for(tab.container()) {
                         Some(color) => (true, to_slint_color(color)),
-                        None => (false, slint::Color::TRANSPARENT),
+                        None => (false, transparent()),
                     };
                     ui::TabItem {
                         title: SharedString::from(tab.display_title()),
@@ -745,6 +745,11 @@ impl Shell {
         let model: ModelRc<ui::TabItem> = ModelRc::new(VecModel::from(items));
         ui.set_tabs(model);
     }
+}
+
+/// Fully transparent, used for "no container marker".
+fn transparent() -> slint::Color {
+    slint::Color::from_argb_u8(0, 0, 0, 0)
 }
 
 /// `argentum_core` colours are plain RGB; Slint wants its own type.
