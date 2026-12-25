@@ -1,12 +1,20 @@
-// Argentum — native browser chrome (M0a).
+// Argentum — native browser chrome (M0b: tab strip + toolbar).
 //
-// Firefox Proton is the reference: one toolbar row, a pill-shaped address bar,
-// the blocker shield on its left. Everything here is built from primitives so
-// the geometry can be tuned against Firefox screenshots without fighting a
-// widget style.
+// Firefox Proton is the reference: floating rounded tabs sharing one surface
+// with the toolbar, a pill-shaped address bar, the blocker shield on its left.
+// Everything here is built from primitives so the geometry can be tuned against
+// Firefox screenshots without fighting a widget style.
 //
 // All sizes are logical pixels. The shell multiplies `chrome-height` by the
-// window scale factor and places the CEF view directly below the toolbar.
+// window scale factor and places the CEF view directly below the chrome.
+
+/// One entry of the tab strip. Rust rebuilds the whole model on every change;
+/// with a handful of tabs that is cheaper than tracking diffs.
+export struct TabItem {
+    title: string,
+    active: bool,
+    loading: bool,
+}
 
 component ToolButton inherits Rectangle {
     in property <image> icon;
@@ -42,34 +50,112 @@ component ToolButton inherits Rectangle {
     }
 }
 
+/// One floating tab, Proton style: rounded, grows up to `max-width`, and the
+/// close button only appears for the active or hovered tab.
+component Tab inherits Rectangle {
+    in property <string> tab-title: "New Tab";
+    in property <bool> is-active: false;
+    in property <color> active-background: #ffffff;
+    in property <color> hover-background: #e3e2e6;
+    in property <color> tab-text: #15141a;
+    in property <color> close-hover: #d5d3d9;
+    callback activate();
+    callback close();
+
+    height: 34px;
+    horizontal-stretch: 1;
+    min-width: 46px;
+    max-width: 210px;
+    border-radius: 8px;
+    background: root.is-active ? root.active-background
+        : (hover.has-hover ? root.hover-background
+        : transparent);
+    clip: true;
+
+    // Declared first so the close button (drawn later) stays clickable.
+    hover := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.activate();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 4px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.tab-title;
+            color: root.tab-text;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
+            background: close-area.has-hover ? root.close-hover : transparent;
+            visible: root.is-active || hover.has-hover;
+
+            Image {
+                source: @image-url("icons/close.svg");
+                width: 10px;
+                height: 10px;
+                image-fit: contain;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+
+            close-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: root.window-title;
     width: 1200px;
     height: 800px;
 
-    // ── palette ────────────────────────────────────────────────────────────
-    // Firefox Proton light colours as a starting point; the exact shades get
-    // matched against screenshots later.
-    in-out property <color> color-toolbar: #f6f5f4;
-    in-out property <color> color-chrome-border: #d9d7d3;
-    in-out property <color> color-address: #ffffff;
-    in-out property <color> color-text: #15141a;
-    in-out property <color> color-accent: #0060df;
-    in-out property <color> color-page-base: #ffffff;
+    // ── theme ──────────────────────────────────────────────────────────────
+    // The shell sets `dark` from the system setting at startup. Shades follow
+    // Firefox Proton; they get matched to screenshots later.
+    in-out property <bool> dark: false;
+    property <color> color-toolbar: root.dark ? #1c1b22 : #f6f5f4;
+    property <color> color-chrome-border: root.dark ? #52525e : #d9d7d3;
+    property <color> color-address: root.dark ? #42414d : #ffffff;
+    property <color> color-text: root.dark ? #fbfbfe : #15141a;
+    property <color> color-accent: root.dark ? #0df : #0060df;
+    property <color> color-page-base: root.dark ? #1c1b22 : #ffffff;
+    property <color> color-tab-active: root.dark ? #42414d : #ffffff;
+    property <color> color-tab-hover: root.dark ? #3a3944 : #e3e2e6;
+    property <color> color-tab-close-hover: root.dark ? #5b5a66 : #d5d3d9;
 
     // ── state driven from Rust ─────────────────────────────────────────────
     in-out property <string> window-title: "Argentum";
     in-out property <string> url-text: "";
+    in-out property <[TabItem]> tabs;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> is-loading: false;
-    /// Height of the toolbar row; the shell reads this to place the CEF view.
-    in property <length> chrome-height: 40px;
+    /// Height of tab strip + toolbar; the shell reads this to place the CEF view.
+    in property <length> chrome-height: 78px;
 
     callback navigate(string);
     callback go-back();
     callback go-forward();
     callback reload-or-stop();
+    callback activate-tab(int);
+    callback close-tab(int);
+    callback new-tab();
     /// The page area moved or changed size: reposition the embedded web view.
     callback viewport-changed();
 
@@ -89,17 +175,64 @@ export component MainWindow inherits Window {
     VerticalLayout {
         spacing: 0px;
 
-        // ── toolbar ────────────────────────────────────────────────────────
+        // ── tab strip ──────────────────────────────────────────────────────
         Rectangle {
-            height: root.chrome-height;
+            height: 38px;
             background: root.color-toolbar;
 
             VerticalLayout {
                 spacing: 0px;
 
                 Rectangle {
-                    height: root.chrome-height - 1px;
-                    background: transparent;
+                    height: 37px;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 4px;
+                        spacing: 2px;
+
+                        for tab[index] in root.tabs : Tab {
+                            tab-title: tab.title;
+                            is-active: tab.active;
+                            active-background: root.color-tab-active;
+                            hover-background: root.color-tab-hover;
+                            tab-text: root.color-text;
+                            close-hover: root.color-tab-close-hover;
+                            activate => {
+                                root.activate-tab(index);
+                            }
+                            close => {
+                                root.close-tab(index);
+                            }
+                        }
+
+                        ToolButton {
+                            icon: @image-url("icons/plus.svg");
+                            clicked => {
+                                root.new-tab();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: root.color-chrome-border;
+                }
+            }
+        }
+
+        // ── toolbar ────────────────────────────────────────────────────────
+        Rectangle {
+            height: 40px;
+            background: root.color-toolbar;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                Rectangle {
+                    height: 39px;
 
                     HorizontalLayout {
                         padding-left: 8px;
@@ -146,9 +279,9 @@ export component MainWindow inherits Window {
                                 padding-right: 6px;
                                 spacing: 6px;
 
-                                // Blocker shield. It is a placeholder in M0a:
-                                // the counter and the per-site popup arrive with
-                                // the ad blocker (M2).
+                                // Blocker shield. Still a placeholder: the
+                                // counter and the per-site popup arrive with the
+                                // ad blocker (M2).
                                 Image {
                                     source: @image-url("icons/shield.svg");
                                     width: 13px;
@@ -181,8 +314,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        // Bookmarks bar is hidden by default, so the menu button
-                        // stays at the far right. Enabled in M1.
+                        // Hamburger menu is a placeholder until M1.
                         ToolButton {
                             icon: @image-url("icons/menu.svg");
                             is-enabled: false;

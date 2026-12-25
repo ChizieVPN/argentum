@@ -1,33 +1,53 @@
-//! The CEF side of the shell: the browser instance, its handlers, and the
-//! geometry hand-off with Slint.
+//! The CEF side of the shell: one child-window browser per tab, the handlers
+//! that keep the Slint tab strip in sync, and the geometry hand-off.
 //!
 //! Threading model: CEF runs with `external_message_pump`, and every CEF call
 //! happens on the main (Slint) thread. CEF's UI thread *is* that thread, so no
-//! posting across threads is needed while M0a boots the browser. If it turns out
-//! to be a different thread, `assert_ui_thread` prints a warning instead of
-//! crashing, and the fix is `multi_threaded_message_loop` with marshalled calls.
+//! posting across threads is needed. If it turns out to be a different thread,
+//! `assert_ui_thread` prints a warning instead of crashing, and the fix is
+//! `multi_threaded_message_loop` with marshalled calls.
+//!
+//! Tab model: order, the active tab and the `Ctrl+Shift+T` stack live in
+//! `argentum-core`'s `TabManager`; this module only maps a tab id to the CEF
+//! browser that renders it. Every browser is a child of the window and sits in
+//! the same rectangle — switching tabs shows one child and hides the rest.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
+use argentum_core::tabs::{TabId, TabManager};
 use argentum_core::url_bar::{resolve, SearchEngine};
 use argentum_ui as ui;
 use cef::*;
 use raw_window_handle::HasWindowHandle;
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+/// Page opened by the "+" button and `Ctrl+T` until M0c adds a start page.
+pub const NEW_TAB_URL: &str = "https://example.com/";
 
 /// Page area in physical pixels, in window-client coordinates.
 type Viewport = Rect;
 
+/// A tab whose browser has not been created yet (CEF not ready yet, or several
+/// tabs opened at once).
+struct PendingTab {
+    id: u64,
+    url: String,
+}
+
 struct State {
     ui: Option<slint::Weak<ui::MainWindow>>,
-    browser: Option<Browser>,
+    manager: TabManager,
+    /// Tab id (raw) -> CEF browser.
+    browsers: BTreeMap<u64, Browser>,
+    pending: VecDeque<PendingTab>,
     viewport: Viewport,
-    /// URL waiting for CEF's request context, then for the browser to be created.
-    pending_url: Option<String>,
-    /// Set from `BrowserProcessHandler::on_context_initialized`. It means CEF is
-    /// fully initialised *and* the browser may be created on this thread.
+    /// Set from `BrowserProcessHandler::on_context_initialized`.
     context_ready: bool,
+    /// The window is going away: browsers close one by one, then Slint quits.
+    shutting_down: bool,
 }
 
 /// Handle shared by the Slint callbacks and every CEF handler.
@@ -41,15 +61,17 @@ impl Shell {
         Shell {
             state: Rc::new(RefCell::new(State {
                 ui: None,
-                browser: None,
+                manager: TabManager::new(),
+                browsers: BTreeMap::new(),
+                pending: VecDeque::new(),
                 viewport: Viewport {
                     x: 0,
                     y: 0,
                     width: 1,
                     height: 1,
                 },
-                pending_url: None,
                 context_ready: false,
+                shutting_down: false,
             })),
         }
     }
@@ -58,132 +80,296 @@ impl Shell {
         self.state.borrow_mut().ui = Some(ui);
     }
 
-    /// The window is on screen: remember the first URL and try to create the
-    /// browser. If CEF is not ready yet, `on_context_initialized` retries.
+    /// The window is on screen: open the first tab. Its browser is created as
+    /// soon as CEF reports its request context.
     pub fn start(&self, url: &str) {
-        self.state.borrow_mut().pending_url = Some(url.to_string());
-        self.sync_viewport();
-        self.maybe_create_browser();
+        self.open_tab(url);
+    }
+
+    // ── tabs ──────────────────────────────────────────────────────────────
+
+    pub fn open_tab(&self, url: &str) {
+        {
+            let mut state = self.state.borrow_mut();
+            let id = state.manager.open(url);
+            state.pending.push_back(PendingTab {
+                id: id.get(),
+                url: url.to_string(),
+            });
+        }
+        self.create_pending();
+        self.sync_layout();
+        self.focus_active();
+        self.refresh_all();
+    }
+
+    pub fn activate_tab(&self, index: usize) {
+        {
+            let mut state = self.state.borrow_mut();
+            if !state.manager.activate_index(index) {
+                return;
+            }
+        }
+        self.sync_layout();
+        self.focus_active();
+        self.refresh_all();
+    }
+
+    pub fn close_tab(&self, index: usize) {
+        let (browser, is_last) = {
+            let mut state = self.state.borrow_mut();
+            let Some(tab) = state.manager.tabs().get(index) else {
+                return;
+            };
+            let id = tab.id();
+            state.manager.close(id);
+            (state.browsers.remove(&id.get()), state.manager.is_empty())
+        };
+
+        if let Some(browser) = browser {
+            if let Some(host) = browser.host() {
+                host.close_browser(1);
+            }
+        }
+        if is_last {
+            // Nothing left to show: same as closing the window. A start page
+            // instead of "no tabs" arrives with M0c.
+            self.close();
+            return;
+        }
+        self.after_tab_removed();
+    }
+
+    pub fn close_active_tab(&self) {
+        if let Some(index) = self.active_index() {
+            self.close_tab(index);
+        }
+    }
+
+    pub fn cycle_tab(&self, forward: bool) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            state.manager.cycle(forward).is_some()
+        };
+        if changed {
+            self.sync_layout();
+            self.focus_active();
+            self.refresh_all();
+        }
+    }
+
+    /// `Ctrl+Shift+T`: reopen the most recently closed tab.
+    pub fn reopen_closed_tab(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            let Some(id) = state.manager.reopen_closed() else {
+                return;
+            };
+            let url = state
+                .manager
+                .get(id)
+                .map(|tab| tab.url().to_string())
+                .unwrap_or_default();
+            state.pending.push_back(PendingTab { id: id.get(), url });
+        }
+        self.create_pending();
+        self.sync_layout();
+        self.focus_active();
+        self.refresh_all();
+    }
+
+    fn active_index(&self) -> Option<usize> {
+        self.state.borrow().manager.active_index()
+    }
+
+    /// Shared tail of "a tab disappeared": show the new active tab or quit.
+    fn after_tab_removed(&self) {
+        if self.state.borrow().manager.is_empty() {
+            self.close();
+            return;
+        }
+        self.sync_layout();
+        self.focus_active();
+        self.refresh_all();
+    }
+
+    // ── browser lifecycle ─────────────────────────────────────────────────
+
+    /// Creates browsers for every queued tab, as far as CEF allows.
+    fn create_pending(&self) {
+        loop {
+            let chosen = {
+                let mut state = self.state.borrow_mut();
+                if !state.context_ready {
+                    return;
+                }
+                state.pending.pop_front()
+            };
+            let Some(next) = chosen else {
+                return;
+            };
+            let Some(ui) = self.ui() else {
+                return;
+            };
+            let Some(parent) = native_parent_handle(&ui) else {
+                eprintln!(
+                    "argentum: this windowing backend does not expose a native window handle; \
+                     embedding needs Windows (or X11) for now"
+                );
+                return;
+            };
+            assert_ui_thread("browser_host_create_browser");
+
+            let viewport = self.state.borrow().viewport.clone();
+            let mut client = ArgentumClient::new(self.clone(), next.id);
+            let window_info = WindowInfo {
+                runtime_style: RuntimeStyle::ALLOY,
+                ..Default::default()
+            }
+            .set_as_child(parent, &viewport);
+            let cef_url = CefString::from(next.url.as_str());
+            let browser_settings = BrowserSettings::default();
+            browser_host_create_browser(
+                Some(&window_info),
+                Some(&mut client),
+                Some(&cef_url),
+                Some(&browser_settings),
+                None,
+                None,
+            );
+        }
+    }
+
+    fn on_context_initialized(&self) {
+        self.state.borrow_mut().context_ready = true;
+        self.create_pending();
+        self.sync_layout();
+        self.focus_active();
+    }
+
+    fn on_browser_created(&self, tab_id: u64, browser: Option<&mut Browser>) {
+        let Some(browser) = browser.cloned() else {
+            return;
+        };
+        self.state.borrow_mut().browsers.insert(tab_id, browser);
+        // CEF is still finishing window creation inside this callback, so the
+        // child window is positioned on the next event-loop iteration instead.
+        let shell = self.clone();
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            shell.sync_layout();
+            shell.focus_active();
+        });
+    }
+
+    fn on_browser_closed(&self, tab_id: u64) {
+        let remaining = {
+            let mut state = self.state.borrow_mut();
+            state.browsers.remove(&tab_id);
+            if state.shutting_down {
+                Some(state.browsers.len())
+            } else {
+                None
+            }
+        };
+        if remaining == Some(0) {
+            let _ = slint::quit_event_loop();
+        }
+    }
+
+    /// A page asked to close itself (`window.close()`): drop its tab too.
+    fn on_page_asked_to_close(&self, tab_id: u64) {
+        let removed = {
+            let mut state = self.state.borrow_mut();
+            if state.shutting_down {
+                return;
+            }
+            let Some(id) = state
+                .manager
+                .tabs()
+                .iter()
+                .find(|tab| tab.id().get() == tab_id)
+                .map(|tab| tab.id())
+            else {
+                return;
+            };
+            state.browsers.remove(&tab_id);
+            state.manager.close(id);
+            true
+        };
+        if removed {
+            self.after_tab_removed();
+        }
+    }
+
+    /// Drops our references before `cef::shutdown()`; the objects themselves are
+    /// released by CEF's `on_before_close`.
+    pub fn forget_browsers(&self) {
+        let mut state = self.state.borrow_mut();
+        state.browsers.clear();
+        state.pending.clear();
     }
 
     // ── geometry ──────────────────────────────────────────────────────────
 
-    /// Recomputed from the Slint window; also called whenever the page area
-    /// changes size, which is what makes resizing work.
-    pub fn sync_viewport(&self) {
-        let Some(ui) = self.ui() else { return };
+    /// Puts the active tab's browser into the page area and hides the others.
+    /// Called on resize and on every tab switch.
+    pub fn sync_layout(&self) {
+        let Some(ui) = self.ui() else {
+            return;
+        };
         let window = ui.window();
         let scale = window.scale_factor();
         let size = window.size();
         let chrome = (ui.get_chrome_height() * scale).round().max(0.0) as i32;
         // `Window::size` is a physical size (u32); CEF rectangles are c_int.
-        let width = size.width.max(1) as i32;
-        let height = (size.height as i32 - chrome).max(1);
         let viewport = Viewport {
             x: 0,
             y: chrome,
-            width,
-            height,
+            width: size.width.max(1) as i32,
+            height: (size.height as i32 - chrome).max(1),
         };
-        self.state.borrow_mut().viewport = viewport;
-        self.apply_viewport();
-    }
+        let (active, browsers) = {
+            let mut state = self.state.borrow_mut();
+            state.viewport = viewport.clone();
+            let active = state.manager.active_id().map(TabId::get);
+            let browsers: Vec<(u64, Browser)> = state
+                .browsers
+                .iter()
+                .map(|(id, browser)| (*id, browser.clone()))
+                .collect();
+            (active, browsers)
+        };
 
-    fn apply_viewport(&self) {
-        let (browser, viewport) = {
-            let state = self.state.borrow();
-            (state.browser.clone(), state.viewport.clone())
-        };
-        let Some(browser) = browser else { return };
-        let Some(host) = browser.host() else { return };
-        let handle = host.window_handle();
-        if !handle_is_null(handle) {
-            resize_child_window(handle, &viewport);
+        for (id, browser) in browsers {
+            let Some(host) = browser.host() else { continue };
+            let handle = host.window_handle();
+            if Some(id) == active {
+                if !handle_is_null(handle) {
+                    resize_child_window(handle, &viewport);
+                }
+                set_child_visible(handle, true);
+                host.was_resized();
+            } else {
+                set_child_visible(handle, false);
+            }
         }
-        // Tells CEF that the view changed; the child window itself is moved by us
-        // because CEF embeds it as a plain Win32 child of the Slint window.
-        host.was_resized();
     }
 
-    // ── browser lifecycle ─────────────────────────────────────────────────
-
-    fn maybe_create_browser(&self) {
-        let (pending, context_ready, already_created) = {
-            let state = self.state.borrow();
-            (
-                state.pending_url.clone(),
-                state.context_ready,
-                state.browser.is_some(),
-            )
-        };
-        let Some(url) = pending else { return };
-        if !context_ready || already_created {
-            return;
+    /// Gives keyboard focus to the visible page.
+    pub fn focus_active(&self) {
+        let browser = self.active_browser();
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            host.set_focus(1);
         }
-        let Some(ui) = self.ui() else { return };
-        let Some(parent) = native_parent_handle(&ui) else {
-            eprintln!(
-                "argentum: this windowing backend does not expose a native window handle; \
-                 embedding needs Windows (or X11) for now"
-            );
-            return;
-        };
-        assert_ui_thread("browser_host_create_browser");
-
-        let viewport = self.state.borrow().viewport.clone();
-        let mut client = ArgentumClient::new(self.clone());
-        let window_info = WindowInfo {
-            runtime_style: RuntimeStyle::ALLOY,
-            ..Default::default()
-        }
-        .set_as_child(parent, &viewport);
-        let cef_url = CefString::from(url.as_str());
-        let browser_settings = BrowserSettings::default();
-        browser_host_create_browser(
-            Some(&window_info),
-            Some(&mut client),
-            Some(&cef_url),
-            Some(&browser_settings),
-            None,
-            None,
-        );
-        self.state.borrow_mut().pending_url = None;
     }
 
-    fn on_context_initialized(&self) {
-        self.state.borrow_mut().context_ready = true;
-        self.maybe_create_browser();
-    }
-
-    fn on_browser_created(&self, browser: Option<&mut Browser>) {
-        let Some(browser) = browser.cloned() else {
-            return;
-        };
-        self.state.borrow_mut().browser = Some(browser);
-        // CEF is still finishing window creation inside this callback, so the
-        // child window is positioned on the next event-loop iteration instead.
-        let shell = self.clone();
-        slint::Timer::single_shot(std::time::Duration::ZERO, move || shell.sync_viewport());
-    }
-
-    fn on_browser_closed(&self) {
-        self.state.borrow_mut().browser = None;
-        let _ = slint::quit_event_loop();
-    }
-
-    /// Drops our reference to the browser before `cef::shutdown()`; the object
-    /// itself was already released by `on_before_close`.
-    pub fn forget_browser(&self) {
-        self.state.borrow_mut().browser = None;
-    }
-
-    // ── navigation ────────────────────────────────────────────────────────
+    // ── navigation (always on the active tab) ─────────────────────────────
 
     pub fn navigate(&self, input: &str) {
         let Some(target) = resolve(input, SearchEngine::default()).target() else {
             return;
         };
-        let Some(browser) = self.browser() else {
+        let Some(browser) = self.active_browser() else {
             return;
         };
         let Some(frame) = browser.main_frame() else {
@@ -193,20 +379,20 @@ impl Shell {
     }
 
     pub fn go_back(&self) {
-        if let Some(browser) = self.browser() {
+        if let Some(browser) = self.active_browser() {
             browser.go_back();
         }
     }
 
     pub fn go_forward(&self) {
-        if let Some(browser) = self.browser() {
+        if let Some(browser) = self.active_browser() {
             browser.go_forward();
         }
     }
 
     /// One button, two jobs: while a page loads it stops, otherwise it reloads.
     pub fn reload_or_stop(&self) {
-        let Some(browser) = self.browser() else {
+        let Some(browser) = self.active_browser() else {
             return;
         };
         if browser.is_loading() != 0 {
@@ -216,19 +402,63 @@ impl Shell {
         }
     }
 
-    /// Window close: let CEF tear the browser down first, then quit Slint.
+    fn active_browser(&self) -> Option<Browser> {
+        let state = self.state.borrow();
+        state
+            .manager
+            .active_id()
+            .and_then(|id| state.browsers.get(&id.get()).cloned())
+    }
+
+    /// Window close: let CEF tear the browsers down first, then quit Slint.
     pub fn close(&self) {
-        if let Some(browser) = self.browser() {
+        let browsers: Vec<Browser> = {
+            let mut state = self.state.borrow_mut();
+            state.shutting_down = true;
+            state.pending.clear();
+            state.browsers.values().cloned().collect()
+        };
+        if browsers.is_empty() {
+            let _ = slint::quit_event_loop();
+            return;
+        }
+        for browser in browsers {
             if let Some(host) = browser.host() {
                 host.close_browser(1);
             }
-        } else {
-            let _ = slint::quit_event_loop();
         }
     }
 
-    fn browser(&self) -> Option<Browser> {
-        self.state.borrow().browser.clone()
+    // ── keyboard shortcuts ────────────────────────────────────────────────
+    //
+    // Intercepted in CEF's `on_pre_key_event`, i.e. while a page has focus. Keys
+    // typed into the address bar do not reach this path yet; the "+" button, the
+    // tab strip and the address bar itself cover the mouse-only workflow. A real
+    // window-level key hook is M1 work (see docs/build-windows.md).
+
+    /// Returns true when the shortcut was consumed.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn handle_shortcut(&self, key: i32, ctrl: bool, shift: bool, alt: bool) -> bool {
+        use keycodes::*;
+
+        match (ctrl, shift, alt, key) {
+            (true, true, false, T) => self.reopen_closed_tab(),
+            (true, false, false, T) => self.open_tab(NEW_TAB_URL),
+            (true, false, false, W) => self.close_active_tab(),
+            (true, false, false, L) => {
+                if let Some(ui) = self.ui() {
+                    ui.invoke_focus_address();
+                }
+            }
+            (true, false, false, R) => self.reload_or_stop(),
+            (false, false, false, F5) => self.reload_or_stop(),
+            (true, false, false, TAB) => self.cycle_tab(true),
+            (true, true, false, TAB) => self.cycle_tab(false),
+            (false, false, true, LEFT) => self.go_back(),
+            (false, false, true, RIGHT) => self.go_forward(),
+            _ => return false,
+        }
+        true
     }
 
     // ── UI updates from CEF ───────────────────────────────────────────────
@@ -238,25 +468,157 @@ impl Shell {
         weak.upgrade()
     }
 
-    fn on_address_changed(&self, url: &str) {
-        if let Some(ui) = self.ui() {
-            ui.set_url_text(SharedString::from(url));
-        }
+    fn find_tab(&self, raw_id: u64) -> Option<TabId> {
+        let state = self.state.borrow();
+        state
+            .manager
+            .tabs()
+            .iter()
+            .find(|tab| tab.id().get() == raw_id)
+            .map(|tab| tab.id())
     }
 
-    fn on_title_changed(&self, title: &str) {
+    fn is_active(&self, raw_id: u64) -> bool {
+        self.state
+            .borrow()
+            .manager
+            .active_id()
+            .is_some_and(|id| id.get() == raw_id)
+    }
+
+    fn on_address_changed(&self, tab_id: u64, url: &str) {
+        let Some(id) = self.find_tab(tab_id) else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            state.manager.set_url(id, url);
+        }
+        if self.is_active(tab_id) {
+            if let Some(ui) = self.ui() {
+                ui.set_url_text(SharedString::from(url));
+            }
+        }
+        self.refresh_ui();
+    }
+
+    fn on_title_changed(&self, tab_id: u64, title: &str) {
+        let Some(id) = self.find_tab(tab_id) else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            state.manager.set_title(id, title);
+        }
+        if self.is_active(tab_id) {
+            self.refresh_window_title();
+        }
+        self.refresh_ui();
+    }
+
+    fn on_loading_state(
+        &self,
+        tab_id: u64,
+        is_loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    ) {
+        if let Some(id) = self.find_tab(tab_id) {
+            let mut state = self.state.borrow_mut();
+            if let Some(tab) = state.manager.get_mut(id) {
+                tab.set_loading(is_loading);
+            }
+        }
+        if self.is_active(tab_id) {
+            if let Some(ui) = self.ui() {
+                ui.set_is_loading(is_loading);
+                ui.set_can_go_back(can_go_back);
+                ui.set_can_go_forward(can_go_forward);
+            }
+        }
+        self.refresh_ui();
+    }
+
+    fn refresh_window_title(&self) {
+        let title = {
+            let state = self.state.borrow();
+            state
+                .manager
+                .active_tab()
+                .map(|tab| tab.display_title().to_string())
+                .unwrap_or_default()
+        };
         if let Some(ui) = self.ui() {
-            let title = if title.is_empty() { "Argentum" } else { title };
+            let title = if title.is_empty() {
+                "Argentum"
+            } else {
+                title.as_str()
+            };
             ui.set_window_title(SharedString::from(title));
         }
     }
 
-    fn on_loading_state(&self, is_loading: bool, can_go_back: bool, can_go_forward: bool) {
+    /// Address bar, nav buttons and the window title describe the *active* tab,
+    /// so they are refreshed on every switch, not only on CEF events.
+    fn refresh_chrome_state(&self) {
+        let (url, browser) = {
+            let state = self.state.borrow();
+            let url = state
+                .manager
+                .active_tab()
+                .map(|tab| tab.url().to_string())
+                .unwrap_or_default();
+            let browser = state
+                .manager
+                .active_id()
+                .and_then(|id| state.browsers.get(&id.get()).cloned());
+            (url, browser)
+        };
+        let (loading, can_back, can_forward) = match &browser {
+            Some(browser) => (
+                browser.is_loading() != 0,
+                browser.can_go_back() != 0,
+                browser.can_go_forward() != 0,
+            ),
+            None => (false, false, false),
+        };
         if let Some(ui) = self.ui() {
-            ui.set_is_loading(is_loading);
-            ui.set_can_go_back(can_go_back);
-            ui.set_can_go_forward(can_go_forward);
+            ui.set_url_text(SharedString::from(url));
+            ui.set_is_loading(loading);
+            ui.set_can_go_back(can_back);
+            ui.set_can_go_forward(can_forward);
         }
+        self.refresh_window_title();
+    }
+
+    /// Everything the chrome shows for the current tab set.
+    fn refresh_all(&self) {
+        self.refresh_ui();
+        self.refresh_chrome_state();
+    }
+
+    /// Rebuilds the whole tab-strip model. Cheap for a handful of tabs and much
+    /// harder to get out of sync than tracking individual updates.
+    fn refresh_ui(&self) {
+        let items: Vec<ui::TabItem> = {
+            let state = self.state.borrow();
+            let active = state.manager.active_id();
+            state
+                .manager
+                .tabs()
+                .iter()
+                .map(|tab| ui::TabItem {
+                    title: SharedString::from(tab.display_title()),
+                    active: Some(tab.id()) == active,
+                    loading: tab.is_loading(),
+                })
+                .collect()
+        };
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        let model: ModelRc<ui::TabItem> = ModelRc::new(VecModel::from(items));
+        ui.set_tabs(model);
     }
 }
 
@@ -264,6 +626,32 @@ impl Default for Shell {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Virtual-key codes used by the shortcut table. Copied here instead of pulling
+/// in `Win32_UI_Input_KeyboardAndMouse` for nine constants.
+#[cfg(target_os = "windows")]
+mod keycodes {
+    pub const T: i32 = 0x54;
+    pub const W: i32 = 0x57;
+    pub const L: i32 = 0x4c;
+    pub const R: i32 = 0x52;
+    pub const F5: i32 = 0x74;
+    pub const TAB: i32 = 0x09;
+    pub const LEFT: i32 = 0x25;
+    pub const RIGHT: i32 = 0x27;
+}
+
+#[cfg(not(target_os = "windows"))]
+mod keycodes {
+    pub const T: i32 = 0;
+    pub const W: i32 = 0;
+    pub const L: i32 = 0;
+    pub const R: i32 = 0;
+    pub const F5: i32 = 0;
+    pub const TAB: i32 = 0;
+    pub const LEFT: i32 = 0;
+    pub const RIGHT: i32 = 0;
 }
 
 // ── platform glue ─────────────────────────────────────────────────────────
@@ -306,7 +694,7 @@ fn resize_child_window(handle: sys::cef_window_handle_t, rect: &Viewport) {
 
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
-    // SAFETY: `handle` is the child window CEF created inside our Slint window,
+    // SAFETY: `handle` is a child window CEF created inside our Slint window,
     // and it stays alive for as long as the browser does.
     unsafe {
         SetWindowPos(
@@ -321,10 +709,31 @@ fn resize_child_window(handle: sys::cef_window_handle_t, rect: &Viewport) {
     }
 }
 
-/// X11 embedding goes through the same CEF API, but the geometry plumbing is
-/// only verified on Windows for now (M0 is Windows-first).
 #[cfg(not(target_os = "windows"))]
 fn resize_child_window(_handle: sys::cef_window_handle_t, _rect: &Viewport) {}
+
+/// Background tabs are kept alive but hidden: one visible child window at a
+/// time, which is how windowed CEF tabs are usually done.
+#[cfg(target_os = "windows")]
+fn set_child_visible(handle: sys::cef_window_handle_t, visible: bool) {
+    use std::ffi::c_void;
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+
+    if handle_is_null(handle) {
+        return;
+    }
+    // SAFETY: same guarantee as in `resize_child_window`.
+    unsafe {
+        ShowWindow(
+            handle.0.cast::<c_void>(),
+            if visible { SW_SHOW } else { SW_HIDE },
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_child_visible(_handle: sys::cef_window_handle_t, _visible: bool) {}
 
 fn assert_ui_thread(what: &str) {
     if currently_on(ThreadId::UI) == 0 {
@@ -349,8 +758,7 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             // Alloy runtime style: CEF provides the web view only, Argentum
-            // draws its own chrome in Slint. (Switching to Chrome style later
-            // would give us CEF's own views widgets, which we do not want.)
+            // draws its own chrome in Slint.
             if let Some(command_line) = command_line {
                 command_line.append_switch(Some(&CefString::from("use-alloy-style")));
             }
@@ -373,8 +781,9 @@ wrap_browser_process_handler! {
         }
 
         fn default_client(&self) -> Option<Client> {
-            // Popups (M0b: they become tabs) get the same client.
-            Some(ArgentumClient::new(self.shell.clone()))
+            // Popups get a client of their own; they are not tabs yet, so they
+            // are mapped to tab id 0 and never touch the tab strip.
+            Some(ArgentumClient::new(self.shell.clone(), 0))
         }
     }
 }
@@ -382,19 +791,25 @@ wrap_browser_process_handler! {
 wrap_client! {
     struct ArgentumClient {
         shell: Shell,
+        tab_id: u64,
     }
 
     impl Client {
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(ArgentumLifeSpanHandler::new(self.shell.clone()))
+            Some(ArgentumLifeSpanHandler::new(self.shell.clone(), self.tab_id))
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(ArgentumDisplayHandler::new(self.shell.clone()))
+            Some(ArgentumDisplayHandler::new(self.shell.clone(), self.tab_id))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(ArgentumLoadHandler::new(self.shell.clone()))
+            Some(ArgentumLoadHandler::new(self.shell.clone(), self.tab_id))
+        }
+
+        #[cfg(target_os = "windows")]
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(ArgentumKeyboardHandler::new(self.shell.clone()))
         }
     }
 }
@@ -402,21 +817,22 @@ wrap_client! {
 wrap_life_span_handler! {
     struct ArgentumLifeSpanHandler {
         shell: Shell,
+        tab_id: u64,
     }
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            self.shell.on_browser_created(browser);
+            self.shell.on_browser_created(self.tab_id, browser);
         }
 
-        // 0: allow the browser to close. A "close all tabs?" prompt comes with
-        // tabs in M0b.
+        // 0: allow the browser to close. A "close all tabs?" prompt comes later.
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
+            self.shell.on_page_asked_to_close(self.tab_id);
             0
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            self.shell.on_browser_closed();
+            self.shell.on_browser_closed(self.tab_id);
         }
     }
 }
@@ -424,12 +840,13 @@ wrap_life_span_handler! {
 wrap_display_handler! {
     struct ArgentumDisplayHandler {
         shell: Shell,
+        tab_id: u64,
     }
 
     impl DisplayHandler {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(|title| title.to_string()).unwrap_or_default();
-            self.shell.on_title_changed(&title);
+            self.shell.on_title_changed(self.tab_id, &title);
         }
 
         fn on_address_change(
@@ -439,7 +856,7 @@ wrap_display_handler! {
             url: Option<&CefString>,
         ) {
             if let Some(url) = url {
-                self.shell.on_address_changed(&url.to_string());
+                self.shell.on_address_changed(self.tab_id, &url.to_string());
             }
         }
     }
@@ -448,6 +865,7 @@ wrap_display_handler! {
 wrap_load_handler! {
     struct ArgentumLoadHandler {
         shell: Shell,
+        tab_id: u64,
     }
 
     impl LoadHandler {
@@ -458,7 +876,51 @@ wrap_load_handler! {
             can_go_back: i32,
             can_go_forward: i32,
         ) {
-            self.shell.on_loading_state(is_loading != 0, can_go_back != 0, can_go_forward != 0);
+            self.shell.on_loading_state(
+                self.tab_id,
+                is_loading != 0,
+                can_go_back != 0,
+                can_go_forward != 0,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn event_flag(flag: sys::cef_event_flags_t) -> u32 {
+    flag.0 as u32
+}
+
+#[cfg(target_os = "windows")]
+wrap_keyboard_handler! {
+    struct ArgentumKeyboardHandler {
+        shell: Shell,
+    }
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::MSG>,
+            is_keyboard_shortcut: Option<&mut i32>,
+        ) -> i32 {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::KEYDOWN {
+                return 0;
+            }
+            // The flags live as associated constants of the newtype; the
+            // bindings only export the legacy `EVENTFLAG_*` names.
+            let ctrl = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN) != 0;
+            let shift = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN) != 0;
+            let alt = event.modifiers & event_flag(sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN) != 0;
+            if !self.shell.handle_shortcut(event.windows_key_code, ctrl, shift, alt) {
+                return 0;
+            }
+            if let Some(flag) = is_keyboard_shortcut {
+                *flag = 1;
+            }
+            1
         }
     }
 }
