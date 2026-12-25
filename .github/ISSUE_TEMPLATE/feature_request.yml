@@ -1,0 +1,31 @@
+name: Feature request
+description: Идея или запрос на улучшение
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу решаем
+      description: Что неудобно сейчас и почему.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+      description: Как это должно выглядеть с точки зрения пользователя.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - Адресная строка
+        - Вкладки
+        - История
+        - Закладки
+        - Импорт из Chrome
+        - Горячие клавиши
+        - Производительность
+        - Другое

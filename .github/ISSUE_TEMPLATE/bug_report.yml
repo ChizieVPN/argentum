@@ -1,0 +1,46 @@
+name: Bug report
+description: Something is broken or behaves differently from Chrome
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт. Чем точнее шаги воспроизведения, тем быстрее починим.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Что произошло
+      description: Что вы ожидали и что случилось на самом деле.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Запустить `cargo run -p argentum-cli -- ...`
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия
+      description: Коммит или тег, на котором воспроизводится.
+      placeholder: main @ c29dd0a
+  - type: dropdown
+    id: os
+    attributes:
+      label: ОС
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи
+      description: Вывод `cargo test`, `cargo clippy` или паника, если есть.
+      render: shell

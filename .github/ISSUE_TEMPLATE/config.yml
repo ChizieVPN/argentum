@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Обсуждения
+    url: https://github.com/ChizieVPN/argentum/discussions
+    about: Вопросы и общие идеи — сюда.
