@@ -1,0 +1,12 @@
+[package]
+name = "argentum-cli"
+description = "Temporary console front-end for argentum-core (replaced by the CEF shell in M0)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+argentum-core = { path = "../argentum-core" }
