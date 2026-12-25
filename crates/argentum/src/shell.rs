@@ -39,7 +39,8 @@ const FALLBACK_URL: &str = "https://example.com/";
 fn install_start_page() -> String {
     let directory = paths::pages_dir();
     let path = directory.join("start.html");
-    match std::fs::create_dir_all(&directory).and_then(|()| std::fs::write(&path, START_PAGE_HTML)) {
+    match std::fs::create_dir_all(&directory).and_then(|()| std::fs::write(&path, START_PAGE_HTML))
+    {
         Ok(()) => paths::file_url(&path),
         Err(error) => {
             eprintln!(
