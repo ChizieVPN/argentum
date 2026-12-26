@@ -32,7 +32,7 @@ pub fn shortcut_key(text: &str) -> Option<Key> {
         '\u{001b}' => Some(Key::Escape),
         'a'..='z' => Some(Key::Char(character)),
         'A'..='Z' => Some(Key::Char(character.to_ascii_lowercase())),
-        '0' => Some(Key::Digit0),
+        '0'..='9' => Some(Key::Digit(character as u8 - b'0')),
         '=' => Some(Key::Equals),
         '-' => Some(Key::Minus),
         // Private use area: Slint's spelling of the non-printable keys.

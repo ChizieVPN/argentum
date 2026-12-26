@@ -106,6 +106,12 @@ struct State {
     history_path: PathBuf,
     /// Something was recorded since the last write.
     history_dirty: bool,
+    /// Where the container set is written.
+    containers_path: PathBuf,
+    /// A container was added, renamed, recoloured or removed since the last
+    /// write. Containers change rarely, so this is checked on close and after
+    /// every edit instead of on a timer.
+    containers_dirty: bool,
     /// Matches currently shown in the drop-down, in display order.
     suggestions: Vec<Suggestion>,
     /// Chrome's keymap from `argentum-core`; the only place a key combination
@@ -123,6 +129,14 @@ impl Shell {
     pub fn new() -> Self {
         let history_path = paths::history_file();
         let history = history_store::load(&history_path);
+        let containers_path = paths::containers_file();
+        // No file at all is the first run: start from the two shipped
+        // containers and write them out, so the ids stay stable from then on.
+        // An empty file means the user deleted everything — believe it.
+        let (containers, containers_dirty) = match container_store::load(&containers_path) {
+            Some(store) => (store, false),
+            None => (ContainerStore::with_defaults(), true),
+        };
         if !history.is_empty() {
             eprintln!("argentum: {} history entries loaded", history.len());
         }
@@ -146,6 +160,8 @@ impl Shell {
                 history,
                 history_path,
                 history_dirty: false,
+                containers_path,
+                containers_dirty,
                 suggestions: Vec::new(),
                 keymap: default_keymap(),
             })),
@@ -710,6 +726,84 @@ impl Shell {
         }
     }
 
+    /// Writes the container set if anything changed.
+    fn save_containers(&self) {
+        let (path, store) = {
+            let mut state = self.state.borrow_mut();
+            if !state.containers_dirty {
+                return;
+            }
+            state.containers_dirty = false;
+            (state.containers_path.clone(), state.containers.clone())
+        };
+        if let Err(error) = container_store::save(&path, &store) {
+            eprintln!(
+                "argentum: cannot save the containers to {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    /// Creates a container and returns its id, or `None` when the name is
+    /// blank or already taken. The colour is picked from the palette so the
+    /// marker dots stay distinguishable without a colour picker.
+    pub fn create_container(&self, name: &str) -> Option<ContainerId> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let id = {
+            let mut state = self.state.borrow_mut();
+            if state.containers.find_by_name(name).is_some() {
+                return None;
+            }
+            let color = next_container_color(&state.containers);
+            let id = state.containers.create(name, color);
+            state.containers_dirty = true;
+            id
+        };
+        self.refresh_menu();
+        self.save_containers();
+        Some(id)
+    }
+
+    /// Renames a container; `false` means the name is blank or taken.
+    pub fn rename_container(&self, id: ContainerId, name: &str) -> bool {
+        let renamed = {
+            let mut state = self.state.borrow_mut();
+            let renamed = state.containers.rename(id, name);
+            if renamed {
+                state.containers_dirty = true;
+            }
+            renamed
+        };
+        if renamed {
+            self.refresh_menu();
+            self.save_containers();
+        }
+        renamed
+    }
+
+    /// Removes a container. Tabs that were using it keep running but lose their
+    /// marker; their cache directory is already in the uninstaller's list and is
+    /// left on disk until then, so an accidental delete is recoverable by
+    /// re-creating a container with the same name and id.
+    pub fn remove_container(&self, id: ContainerId) -> bool {
+        let removed = {
+            let mut state = self.state.borrow_mut();
+            let removed = state.containers.remove(id);
+            if removed {
+                state.containers_dirty = true;
+            }
+            removed
+        };
+        if removed {
+            self.refresh_menu();
+            self.save_containers();
+        }
+        removed
+    }
+
     // ── navigation (always on the active tab) ─────────────────────────────
 
     pub fn navigate(&self, input: &str) {
@@ -762,6 +856,7 @@ impl Shell {
     /// Window close: let CEF tear the browsers down first, then quit Slint.
     pub fn close(&self) {
         self.save_history();
+        self.save_containers();
         let browsers: Vec<Browser> = {
             let mut state = self.state.borrow_mut();
             state.shutting_down = true;
@@ -905,6 +1000,19 @@ impl Shell {
                 let Some((url, container)) = tab else {
                     return false;
                 };
+                self.open_tab_in(container, &url);
+            }
+            Action::NewTabInContainer(number) => {
+                // 1-based in the keymap, in the same order as the "new tab"
+                // menu; a number past the last container is simply ignored.
+                let container = {
+                    let state = self.state.borrow();
+                    match state.containers.all().get(usize::from(number) - 1) {
+                        Some(container) => container.id(),
+                        None => return false,
+                    }
+                };
+                let url = self.start_page_url();
                 self.open_tab_in(container, &url);
             }
             Action::Quit => {
@@ -1123,6 +1231,22 @@ impl Default for Shell {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The colour for a new container: Firefox's container palette, in order, so
+/// neighbours in the menu never share a dot colour.
+fn next_container_color(store: &ContainerStore) -> Color {
+    const PALETTE: [Color; 8] = [
+        Color::new(0x37, 0xad, 0xff),
+        Color::new(0xff, 0x9a, 0x4d),
+        Color::new(0x81, 0x6e, 0xff),
+        Color::new(0x60, 0xca, 0x7a),
+        Color::new(0xff, 0x4a, 0x75),
+        Color::new(0x4b, 0xc4, 0xc4),
+        Color::new(0xc7, 0x6f, 0xf0),
+        Color::new(0xd7, 0xb5, 0x00),
+    ];
+    PALETTE[store.len() % PALETTE.len()]
 }
 
 // ── platform glue ─────────────────────────────────────────────────────────

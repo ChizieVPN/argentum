@@ -18,6 +18,8 @@
 //! assert_ne!(store.storage_key(personal), store.storage_key(work));
 //! ```
 
+
+use serde::{Deserialize, Serialize};
 /// Stable identifier of a container.
 ///
 /// [`ContainerId::DEFAULT`] is the unnamed session every normal tab uses — the
@@ -32,6 +34,12 @@ impl ContainerId {
     /// The raw numeric id.
     pub fn get(self) -> u64 {
         self.0
+    }
+
+    /// Rebuilds an id from `containers.json`. Only `ContainerStore` should need
+    /// this: it is how a container finds its cache directory after a restart.
+    pub fn from_u64(raw: u64) -> ContainerId {
+        ContainerId(raw)
     }
 
     /// True for the default session, which has no colour and no name.
@@ -67,6 +75,16 @@ impl Color {
     pub fn to_hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
+
+    /// Parses `#rrggbb`; a leading `#` is optional and case does not matter.
+    pub fn from_hex(text: &str) -> Option<Color> {
+        let digits = text.strip_prefix('#').unwrap_or(text);
+        if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let channel = |start: usize| u8::from_str_radix(&digits[start..start + 2], 16).ok();
+        Some(Color::new(channel(0)?, channel(2)?, channel(4)?))
+    }
 }
 
 /// A named, coloured session.
@@ -92,6 +110,17 @@ impl Container {
     pub fn color(&self) -> Color {
         self.color
     }
+}
+
+/// One container as it is written to `containers.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerRecord {
+    /// Number behind the `container-<id>` cache directory.
+    pub id: u64,
+    /// Shown in the menu.
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: String,
 }
 
 /// All containers of one browser profile, plus the generator for new ids.
@@ -132,6 +161,42 @@ impl ContainerStore {
         self.next_id += 1;
         self.containers.push(Container { id, name, color });
         id
+    }
+
+    /// Renames a container.
+    ///
+    /// Refused (returns `false`) when the container does not exist, the name is
+    /// blank, or another container already answers to it — two containers with
+    /// one name would make the menu ambiguous.
+    pub fn rename(&mut self, id: ContainerId, name: impl Into<String>) -> bool {
+        let name = name.into();
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        if let Some(existing) = self.find_by_name(name) {
+            if existing.id != id {
+                return false;
+            }
+        }
+        match self.containers.iter_mut().find(|container| container.id == id) {
+            Some(container) => {
+                container.name = name.to_string();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Recolours a container, keeping its cache and its tabs.
+    pub fn recolor(&mut self, id: ContainerId, color: Color) -> bool {
+        match self.containers.iter_mut().find(|container| container.id == id) {
+            Some(container) => {
+                container.color = color;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Removes a container. Tabs that used it fall back to the default session;
@@ -177,6 +242,48 @@ impl ContainerStore {
     /// Marker colour, or `None` for the default session.
     pub fn color_for(&self, id: ContainerId) -> Option<Color> {
         self.get(id).map(Container::color)
+    }
+
+    /// The store as it goes to disk, ids included: they name the cache
+    /// directories, so a container that loses its id on restart loses its
+    /// cookies too.
+    pub fn records(&self) -> Vec<ContainerRecord> {
+        self.containers
+            .iter()
+            .map(|container| ContainerRecord {
+                id: container.id.get(),
+                name: container.name.clone(),
+                color: container.color.to_hex(),
+            })
+            .collect()
+    }
+
+    /// Rebuilds a store from disk.
+    ///
+    /// Whatever is unreadable is skipped instead of aborting: a broken colour
+    /// costs a marker dot, not the whole profile. An empty result is *not*
+    /// replaced by the shipped defaults — a user who deleted every container
+    /// must not get them back on the next start. `Shell` decides that.
+    pub fn from_records(records: Vec<ContainerRecord>) -> ContainerStore {
+        let mut store = ContainerStore::new();
+        for record in records {
+            let name = record.name.trim();
+            if name.is_empty() || store.find_by_name(name).is_some() {
+                continue;
+            }
+            let color = Color::from_hex(&record.color).unwrap_or(Color::new(0x88, 0x88, 0x88));
+            let id = ContainerId(record.id);
+            if store.get(id).is_some() {
+                continue;
+            }
+            store.next_id = store.next_id.max(record.id + 1);
+            store.containers.push(Container {
+                id,
+                name: name.to_string(),
+                color,
+            });
+        }
+        store
     }
 
     /// Directory name used for the container's CEF cache: `default` for the
@@ -270,5 +377,105 @@ mod tests {
         assert!(store.is_empty());
         assert_eq!(store.len(), 0);
         assert!(store.all().is_empty());
+    }
+
+    #[test]
+    fn hex_parsing_survives_a_human() {
+        let colour = Color::from_hex("#37ADFF");
+        assert_eq!(colour, Some(Color::new(0x37, 0xad, 0xff)));
+        assert_eq!(Color::from_hex("37adff"), colour);
+        assert_eq!(Color::from_hex("#37adf"), None);
+        assert_eq!(Color::from_hex("#xyzxyz"), None);
+        assert_eq!(Color::from_hex("#37adff00"), None);
+    }
+
+    #[test]
+    fn renaming_keeps_the_id_and_the_cache() {
+        let mut store = ContainerStore::with_defaults();
+        let personal = store.find_by_name("Personal").unwrap().id();
+        let cache = store.storage_key(personal);
+        assert!(store.rename(personal, "  Home  "));
+        assert_eq!(store.name_for(personal), Some("Home"));
+        // The id names the cache directory: renaming must not log anyone out.
+        assert_eq!(store.storage_key(personal), cache);
+    }
+
+    #[test]
+    fn renaming_refuses_blank_and_taken_names() {
+        let mut store = ContainerStore::with_defaults();
+        let personal = store.find_by_name("Personal").unwrap().id();
+        let work = store.find_by_name("Work").unwrap().id();
+        assert!(!store.rename(personal, "   "));
+        assert!(!store.rename(personal, "Work"));
+        assert_eq!(store.name_for(personal), Some("Personal"));
+        // Renaming to its own name is not a conflict.
+        assert!(store.rename(personal, "Personal"));
+        assert!(!store.rename(ContainerId::DEFAULT, "Personal"));
+        assert_eq!(store.name_for(work), Some("Work"));
+    }
+
+    #[test]
+    fn recolor_keeps_name_and_id() {
+        let mut store = ContainerStore::with_defaults();
+        let personal = store.find_by_name("Personal").unwrap().id();
+        assert!(store.recolor(personal, Color::new(0, 0, 0)));
+        assert_eq!(store.color_for(personal), Some(Color::new(0, 0, 0)));
+        assert_eq!(store.name_for(personal), Some("Personal"));
+        assert!(!store.recolor(ContainerId::DEFAULT, Color::new(0, 0, 0)));
+    }
+
+    #[test]
+    fn records_round_trip_through_json() {
+        let store = ContainerStore::with_defaults();
+        let json = serde_json::to_string(&store.records()).expect("serialise");
+        let records: Vec<ContainerRecord> = serde_json::from_str(&json).expect("deserialise");
+        let restored = ContainerStore::from_records(records);
+        assert_eq!(restored.records(), store.records());
+        // Ids survive, so every container keeps its own cookie jar.
+        for container in store.all() {
+            let cache = store.storage_key(container.id());
+            assert_eq!(restored.storage_key(container.id()), cache);
+        }
+    }
+
+    #[test]
+    fn broken_records_are_skipped_not_fatal() {
+        let records = vec![
+            ContainerRecord {
+                id: 7,
+                name: "Kept".to_string(),
+                color: "#37adff".to_string(),
+            },
+            ContainerRecord {
+                id: 8,
+                name: "  ".to_string(),
+                color: "#000000".to_string(),
+            },
+            ContainerRecord {
+                id: 7,
+                name: "Duplicate id".to_string(),
+                color: "#000000".to_string(),
+            },
+            ContainerRecord {
+                id: 9,
+                name: "No colour".to_string(),
+                color: "nonsense".to_string(),
+            },
+        ];
+        let store = ContainerStore::from_records(records);
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.name_for(ContainerId::from_u64(7)), Some("Kept"));
+        assert_eq!(store.name_for(ContainerId::from_u64(9)), Some("No colour"));
+        // A new container must not take an id that disk already uses.
+        let mut store = store;
+        let fresh = store.create("Fresh", Color::new(1, 2, 3));
+        assert_eq!(fresh.get(), 10);
+    }
+
+    #[test]
+    fn an_empty_file_does_not_bring_the_defaults_back() {
+        // Deleting every container is a decision, not a corrupted profile.
+        let store = ContainerStore::from_records(Vec::new());
+        assert!(store.is_empty());
     }
 }
