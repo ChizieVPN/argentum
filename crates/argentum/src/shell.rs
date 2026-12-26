@@ -26,8 +26,10 @@ use argentum_core::tabs::{TabId, TabManager};
 use argentum_core::url_bar::{resolve, SearchEngine};
 use argentum_ui as ui;
 
+use crate::container_store;
 use crate::history_store;
 use crate::paths;
+
 use cef::*;
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
