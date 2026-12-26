@@ -16,22 +16,28 @@ jobs:
       - name: Parse
         shell: pwsh
         run: |
-          $report = @()
+          $ErrorActionPreference = 'Continue'
+          $report = New-Object System.Collections.Generic.List[string]
           foreach ($file in Get-ChildItem scripts/*.ps1) {
-            $tokens = $null
-            $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
-            if ($errors -and $errors.Count -gt 0) {
-              foreach ($error in $errors) {
-                $report += "$($file.Name):$($error.Extent.StartLineNumber): $($error.Message)"
-                $report += "    >>> $($error.Extent.Text)"
+            try {
+              $tokens = $null
+              $issues = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$issues)
+              if ($issues -and $issues.Count -gt 0) {
+                foreach ($issue in $issues) {
+                  $report.Add("$($file.Name):$($issue.Extent.StartLineNumber): $($issue.Message)")
+                  $report.Add("    >>> $($issue.Extent.Text)")
+                }
+              } else {
+                $report.Add("ok: $($file.Name)")
               }
-            } else {
-              $report += "ok: $($file.Name)"
+            } catch {
+              $report.Add("EXCEPTION on $($file.Name): $($_.Exception.Message)")
+              $report.Add("    at: $($_.ScriptStackTrace)")
             }
           }
-          $report += "pwsh: $($PSVersionTable.PSVersion)"
-          $report | Set-Content ps-report.txt
+          $report.Add("pwsh: $($PSVersionTable.PSVersion)")
+          $report -join "`n" | Set-Content ps-report.txt -Encoding utf8
           Get-Content ps-report.txt
       - name: Commit
         shell: bash
