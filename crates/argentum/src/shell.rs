@@ -773,6 +773,34 @@ impl Shell {
         }
     }
 
+    // ── window state ──────────────────────────────────────────────────────
+
+    /// F11: full screen with no chrome at all, the way a browser does it.
+    ///
+    /// The page is a child window of CEF, so "hide the chrome" needs no window
+    /// juggling: Slint reports `chrome-height = 0`, the page area becomes the
+    /// whole window, and `sync_layout` moves the web view to y = 0.
+    pub fn toggle_fullscreen(&self) {
+        let Some(ui) = self.ui() else { return };
+        let window = ui.window();
+        let fullscreen = !window.is_fullscreen();
+        // A menu or a drop-down would be stranded in a chromeless window.
+        self.close_menu();
+        ui.set_chromeless(fullscreen);
+        window.set_fullscreen(fullscreen);
+        // The window manager applies the state asynchronously, so one more
+        // layout pass after it settles keeps the page glued to the edges.
+        self.sync_layout_soon();
+    }
+
+    /// Re-runs the layout once the window manager has finished a state change
+    /// (maximise, full screen, restore). The event-driven path handles the size
+    /// change itself; this is the safety net for the state that lands later.
+    fn sync_layout_soon(&self) {
+        let shell = self.clone();
+        slint::Timer::single_shot(Duration::from_millis(120), move || shell.sync_layout());
+    }
+
     // ── keyboard shortcuts ────────────────────────────────────────────────
     //
     // Intercepted in CEF's `on_pre_key_event`, i.e. while a page has focus. Keys
@@ -795,6 +823,7 @@ impl Shell {
                 }
             }
             (true, false, false, R) => self.reload_or_stop(),
+            (false, false, false, F11) => self.toggle_fullscreen(),
             (false, false, false, F5) => self.reload_or_stop(),
             (true, false, false, TAB) => self.cycle_tab(true),
             (true, true, false, TAB) => self.cycle_tab(false),
@@ -1007,6 +1036,7 @@ impl Default for Shell {
 /// in `Win32_UI_Input_KeyboardAndMouse` for nine constants.
 #[cfg(target_os = "windows")]
 mod keycodes {
+    pub const F11: i32 = 0x7a;
     pub const T: i32 = 0x54;
     pub const W: i32 = 0x57;
     pub const L: i32 = 0x4c;
@@ -1019,6 +1049,7 @@ mod keycodes {
 
 #[cfg(not(target_os = "windows"))]
 mod keycodes {
+    pub const F11: i32 = 0;
     pub const T: i32 = 0;
     pub const W: i32 = 0;
     pub const L: i32 = 0;
