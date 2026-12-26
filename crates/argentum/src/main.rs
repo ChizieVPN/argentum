@@ -12,6 +12,7 @@
     windows_subsystem = "windows"
 )]
 
+mod history_store;
 mod paths;
 mod shell;
 mod theme;
@@ -129,6 +130,22 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
     ui.on_menu_selected({
         let shell = shell.clone();
         move |index| shell.select_menu_entry(index.max(0) as usize)
+    });
+    ui.on_omnibox_edited({
+        let shell = shell.clone();
+        move |text| shell.omnibox_edited(text.as_str())
+    });
+    ui.on_suggestion_chosen({
+        let shell = shell.clone();
+        move |index| shell.choose_suggestion(index.max(0) as usize)
+    });
+    ui.on_suggestion_move({
+        let shell = shell.clone();
+        move |delta| shell.move_suggestion(delta)
+    });
+    ui.on_suggestions_dismissed({
+        let shell = shell.clone();
+        move || shell.close_suggestions()
     });
 
     // The chrome follows the system colour scheme, read once at startup.

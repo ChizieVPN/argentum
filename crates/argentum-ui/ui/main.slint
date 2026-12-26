@@ -1,4 +1,4 @@
-// Argentum — native browser chrome (M0c: containers + menu).
+// Argentum — native browser chrome (M1: containers, menu, omnibox drop-down).
 //
 // Firefox Proton is the reference: floating rounded tabs sharing one surface
 // with the toolbar, a pill-shaped address bar, the blocker shield on its left.
@@ -25,6 +25,12 @@ export struct MenuEntry {
     label: string,
     marked: bool,
     accent: color,
+}
+
+/// One row of the omnibox drop-down: page title above, URL underneath.
+export struct SuggestionItem {
+    title: string,
+    url: string,
 }
 
 component ToolButton inherits Rectangle {
@@ -188,6 +194,52 @@ component MenuRow inherits Rectangle {
     }
 }
 
+/// One clickable suggestion row. Two lines in the Chrome/Firefox shape: the
+/// title, then the URL in a muted colour.
+component SuggestionRow inherits Rectangle {
+    in property <string> row-title;
+    in property <string> row-url;
+    in property <bool> selected: false;
+    in property <color> text-color: #15141a;
+    in property <color> muted-color: #5b5b66;
+    in property <color> hover-color: #e3e2e6;
+    callback clicked();
+
+    height: 44px;
+    border-radius: 6px;
+    background: root.selected || row-area.has-hover ? root.hover-color : transparent;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 1px;
+        alignment: start;
+
+        Text {
+            text: root.row-title;
+            color: root.text-color;
+            font-size: 13px;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.row-url;
+            color: root.muted-color;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+
+    row-area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: root.window-title;
     width: 1200px;
@@ -201,6 +253,7 @@ export component MainWindow inherits Window {
     property <color> color-chrome-border: root.dark ? #52525e : #d9d7d3;
     property <color> color-address: root.dark ? #42414d : #ffffff;
     property <color> color-text: root.dark ? #fbfbfe : #15141a;
+    property <color> color-text-muted: root.dark ? #a7a6b0 : #5b5b66;
     property <color> color-accent: root.dark ? #0df : #0060df;
     property <color> color-page-base: root.dark ? #1c1b22 : #ffffff;
     property <color> color-tab-active: root.dark ? #42414d : #ffffff;
@@ -215,13 +268,19 @@ export component MainWindow inherits Window {
     in-out property <[TabItem]> tabs;
     in-out property <[MenuEntry]> menu-entries;
     in-out property <bool> menu-open: false;
+    /// Omnibox matches, most relevant first. Rust ranks them from the history.
+    in-out property <[SuggestionItem]> suggestions;
+    in-out property <bool> suggestions-open: false;
+    /// Highlighted row, -1 while the typed text is used as is.
+    in-out property <int> suggestion-selected: -1;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> is-loading: false;
     /// Height of tab strip + toolbar; the shell reads this to place the CEF view.
     in property <length> chrome-height: 78px;
-    /// Space taken by the open menu; the CEF view moves down by this much.
-    out property <length> popup-height: root.menu-open ? (root.menu-entries.length * 30px + 8px) : 0px;
+    /// Space taken by the open menu or suggestion list; the CEF view moves down
+    /// by exactly this much.
+    out property <length> popup-height: root.menu-open ? (root.menu-entries.length * 30px + 8px) : (root.suggestions-open ? (root.suggestions.length * 44px + 8px) : 0px);
 
     callback navigate(string);
     callback go-back();
@@ -231,6 +290,14 @@ export component MainWindow inherits Window {
     callback close-tab(int);
     callback toggle-menu();
     callback menu-selected(int);
+    /// The address bar text changed: recompute the suggestion list.
+    callback omnibox-edited(string);
+    /// A row was clicked.
+    callback suggestion-chosen(int);
+    /// Up/Down in the drop-down: -1 for the previous row, +1 for the next.
+    callback suggestion-move(int);
+    /// Escape: hide the drop-down and forget the matches.
+    callback suggestions-dismissed();
     /// The page area moved or changed size: reposition the embedded web view.
     callback viewport-changed();
 
@@ -242,6 +309,12 @@ export component MainWindow inherits Window {
     /// The shell closes the menu when the page takes focus.
     public function close-menu() {
         root.menu-open = false;
+    }
+
+    /// Escape, or a navigation: hide the drop-down. Rust clears its own copy.
+    public function close-suggestions() {
+        root.suggestions-open = false;
+        root.suggestion-selected = -1;
     }
 
     changed width => {
@@ -386,8 +459,31 @@ export component MainWindow inherits Window {
                                     font-size: 13px;
                                     vertical-alignment: center;
                                     single-line: true;
+                                    edited => {
+                                        root.omnibox-edited(root.url-text);
+                                    }
                                     accepted => {
                                         root.navigate(root.url-text);
+                                    }
+                                    // Up/Down walk the drop-down and fill the
+                                    // address with the highlighted URL, so Enter
+                                    // needs no special case.
+                                    key-pressed(event) => {
+                                        if (root.suggestions-open && root.suggestions.length > 0) {
+                                            if (event.text == Key.DownArrow) {
+                                                root.suggestion-move(1);
+                                                return accept;
+                                            }
+                                            if (event.text == Key.UpArrow) {
+                                                root.suggestion-move(-1);
+                                                return accept;
+                                            }
+                                        }
+                                        if (event.text == Key.Escape) {
+                                            root.suggestions-dismissed();
+                                            return accept;
+                                        }
+                                        return reject;
                                     }
                                 }
 
@@ -441,6 +537,35 @@ export component MainWindow inherits Window {
                     clicked => {
                         root.close-menu();
                         root.menu-selected(index);
+                    }
+                }
+            }
+        }
+
+        // ── omnibox drop-down ──────────────────────────────────────────────
+        // Sits under the toolbar and pushes the page down, exactly like the
+        // menu: the page is a native CEF child window, so nothing can be drawn
+        // on top of it.
+        Rectangle {
+            height: root.suggestions-open ? (root.suggestions.length * 44px + 8px) : 0px;
+            visible: root.suggestions-open;
+            clip: true;
+            background: root.color-menu;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+
+                for item[index] in root.suggestions : SuggestionRow {
+                    row-title: item.title;
+                    row-url: item.url;
+                    selected: index == root.suggestion-selected;
+                    text-color: root.color-text;
+                    muted-color: root.color-text-muted;
+                    hover-color: root.color-menu-hover;
+                    clicked => {
+                        root.close-suggestions();
+                        root.suggestion-chosen(index);
                     }
                 }
             }

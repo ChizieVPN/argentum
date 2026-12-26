@@ -10,6 +10,7 @@
 //! typing `example` in the address bar suggest `example.com` before a blog post
 //! that merely mentions it in its title.
 
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 const HOUR: u64 = 3_600;
@@ -81,6 +82,30 @@ fn host_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// One entry in the shape it is saved to disk.
+///
+/// The host is deliberately **not** stored: it is derived from the URL, so a
+/// file written by an older version (or edited by hand) can never make host
+/// ranking disagree with the URL it matches on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryRecord {
+    /// Full URL of the visited page.
+    pub url: String,
+    /// Page title; empty when the page never set one.
+    #[serde(default)]
+    pub title: String,
+    /// How many times the page was visited. Zero is read as one.
+    #[serde(default = "one_visit")]
+    pub visit_count: u32,
+    /// Unix timestamp (seconds) of the most recent visit.
+    #[serde(default)]
+    pub last_visit: u64,
+}
+
+fn one_visit() -> u32 {
+    1
+}
+
 /// The browsing history.
 #[derive(Debug, Clone)]
 pub struct History {
@@ -133,12 +158,52 @@ impl History {
     /// `now` is a Unix timestamp in seconds; passing it in keeps the ranking
     /// deterministic and testable.
     pub fn record(&mut self, url: &str, title: &str, now: u64) {
+        self.upsert(url, title, 1, now);
+    }
+
+    /// Snapshot of the history in the shape it is persisted in.
+    pub fn records(&self) -> Vec<HistoryRecord> {
+        self.entries
+            .iter()
+            .map(|entry| HistoryRecord {
+                url: entry.url.clone(),
+                title: entry.title.clone(),
+                visit_count: entry.visit_count,
+                last_visit: entry.last_visit,
+            })
+            .collect()
+    }
+
+    /// Rebuilds a history from a saved snapshot.
+    ///
+    /// Hosts are recomputed from the URLs and repeated URLs are merged the same
+    /// way [`History::record`] merges them, so a stale or hand-edited file
+    /// degrades into "some visits are merged" instead of "the ranking lies".
+    pub fn from_records(records: impl IntoIterator<Item = HistoryRecord>) -> Self {
+        let mut history = History::new();
+        for record in records {
+            if record.url.trim().is_empty() {
+                continue;
+            }
+            history.upsert(
+                &record.url,
+                &record.title,
+                record.visit_count.max(1),
+                record.last_visit,
+            );
+        }
+        history
+    }
+
+    /// Merges one visit (or a batch of them, when loading a snapshot) into the
+    /// entry for `url`.
+    fn upsert(&mut self, url: &str, title: &str, visits: u32, last_visit: u64) {
         if url.trim().is_empty() {
             return;
         }
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.url == url) {
-            entry.visit_count = entry.visit_count.saturating_add(1);
-            entry.last_visit = entry.last_visit.max(now);
+            entry.visit_count = entry.visit_count.saturating_add(visits);
+            entry.last_visit = entry.last_visit.max(last_visit);
             if !title.is_empty() {
                 entry.title = title.to_string();
             }
@@ -148,8 +213,8 @@ impl History {
             url: url.to_string(),
             title: title.to_string(),
             host: host_of(url),
-            visit_count: 1,
-            last_visit: now,
+            visit_count: visits,
+            last_visit,
         });
         self.enforce_cap();
     }
@@ -381,6 +446,102 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert!(history.get("https://a.test/old").is_none());
         assert!(history.get("https://a.test/new").is_some());
+    }
+
+    #[test]
+    fn snapshots_round_trip_through_records() {
+        let mut history = History::new();
+        history.record("https://a.test/x", "First", NOW - 10);
+        history.record("https://a.test/x", "Second", NOW);
+        history.record("https://b.test/", "B", NOW);
+
+        let restored = History::from_records(history.records());
+
+        assert_eq!(restored.len(), 2);
+        let entry = restored.get("https://a.test/x").expect("entry");
+        assert_eq!(entry.visit_count(), 2);
+        assert_eq!(entry.title(), "Second");
+        assert_eq!(entry.host(), "a.test");
+        assert_eq!(entry.last_visit(), NOW);
+        assert_eq!(restored.search("a.test", NOW, 10).len(), 1);
+    }
+
+    #[test]
+    fn snapshots_recompute_the_host_and_merge_duplicates() {
+        // A hand-edited file has no host field, may repeat a URL and may claim
+        // zero visits; none of that is allowed to break the ranking.
+        let restored = History::from_records(vec![
+            HistoryRecord {
+                url: "https://Example.COM/a".to_string(),
+                title: "First".to_string(),
+                visit_count: 2,
+                last_visit: NOW - 100,
+            },
+            HistoryRecord {
+                url: "https://Example.COM/a".to_string(),
+                title: String::new(),
+                visit_count: 3,
+                last_visit: NOW,
+            },
+            HistoryRecord {
+                url: "   ".to_string(),
+                title: "junk".to_string(),
+                visit_count: 5,
+                last_visit: NOW,
+            },
+            HistoryRecord {
+                url: "https://b.test/".to_string(),
+                title: "B".to_string(),
+                visit_count: 0,
+                last_visit: NOW,
+            },
+        ]);
+
+        assert_eq!(
+            restored.len(),
+            2,
+            "the blank URL is dropped, the duplicate merged"
+        );
+        let entry = restored.get("https://Example.COM/a").expect("entry");
+        assert_eq!(entry.host(), "example.com");
+        assert_eq!(entry.visit_count(), 5);
+        assert_eq!(entry.last_visit(), NOW);
+        assert_eq!(entry.title(), "First", "an empty title never overwrites");
+        assert_eq!(
+            restored
+                .get("https://b.test/")
+                .map(HistoryEntry::visit_count),
+            Some(1),
+            "a zero visit count is read as one visit"
+        );
+    }
+
+    #[test]
+    fn snapshots_survive_json() {
+        let mut history = History::new();
+        history.record("https://a.test/x", "A & <B>", NOW);
+
+        let json = serde_json::to_string(&history.records()).expect("serialise");
+        let records: Vec<HistoryRecord> = serde_json::from_str(&json).expect("deserialise");
+        let restored = History::from_records(records);
+
+        let entry = restored.get("https://a.test/x").expect("entry");
+        assert_eq!(entry.title(), "A & <B>");
+        assert_eq!(entry.visit_count(), 1);
+    }
+
+    #[test]
+    fn snapshots_are_capped() {
+        let records: Vec<HistoryRecord> = (0..20)
+            .map(|index| HistoryRecord {
+                url: format!("https://a.test/{index}"),
+                title: String::new(),
+                visit_count: 1,
+                last_visit: NOW - index as u64,
+            })
+            .collect();
+        let restored = History::from_records(records).with_max_entries(5);
+        assert_eq!(restored.len(), 5);
     }
 
     #[test]

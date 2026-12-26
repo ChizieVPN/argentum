@@ -27,6 +27,11 @@ pub fn pages_dir() -> PathBuf {
     data_root().join("pages")
 }
 
+/// `.../history.json` — the omnibox ranking is useless if it forgets.
+pub fn history_file() -> PathBuf {
+    data_root().join("history.json")
+}
+
 /// Cache directory of one container: `.../containers/<storage key>`.
 pub fn container_cache(storage_key: &str) -> PathBuf {
     data_root().join("containers").join(storage_key)
