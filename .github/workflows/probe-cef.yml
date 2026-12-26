@@ -53,5 +53,6 @@ jobs:
               if os.path.exists(name):
                   text += open(name, encoding="utf-8", errors="replace").read()
           text = re.sub(r"\x1b\[[0-9;]*m", "", text)
-          print("::error title=check::" + urllib.parse.quote(text[-6000:], safe=""))
+          keep = [l for l in text.splitlines() if "error" in l or "exit=" in l]
+          print("::error title=check::" + urllib.parse.quote("\n".join(keep[:20]), safe=""))
           PY
