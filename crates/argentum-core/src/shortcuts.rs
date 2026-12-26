@@ -293,6 +293,40 @@ impl KeyBinding {
     }
 }
 
+/// Translates a Windows virtual-key code into a shortcut key.
+///
+/// CEF reports `windows_key_code` for every key pressed over the page, so this
+/// is the bridge between the engine and the keymap above. `None` means "not a
+/// key any shortcut is bound to" — the caller must then let the key through.
+///
+/// The codes are from `WinUser.h` (`VK_*`); they are spelled out here instead of
+/// pulling in a Win32 feature for nine constants, and the table is unit-tested
+/// because a wrong code silently breaks a shortcut.
+pub fn key_from_windows_vk(code: i32) -> Option<Key> {
+    match code {
+        // '0'-'9'
+        0x30 => Some(Key::Digit0),
+        // 'A'-'Z': CEF reports the key, not the character, so it is always the
+        // unshifted uppercase letter.
+        0x41..=0x5A => letter_from_vk(code),
+        0x09 => Some(Key::Tab),
+        0x1B => Some(Key::Escape),
+        0x25 => Some(Key::ArrowLeft),
+        0x27 => Some(Key::ArrowRight),
+        // VK_F1 = 0x70 … VK_F24 = 0x87
+        0x70..=0x87 => u8::try_from(code - 0x6f).ok().map(Key::F),
+        0xBB => Some(Key::Equals),
+        0xBD => Some(Key::Minus),
+        _ => None,
+    }
+}
+
+/// `VK_A`..`VK_Z` to the lowercase key the keymap binds.
+fn letter_from_vk(code: i32) -> Option<Key> {
+    let byte = u8::try_from(code).ok()?;
+    Some(Key::Char(byte.to_ascii_lowercase() as char))
+}
+
 /// The Chrome-compatible default keymap for `platform`.
 pub fn chrome_keymap(platform: Platform) -> Vec<KeyBinding> {
     let primary = Modifiers::primary(platform);
@@ -379,6 +413,38 @@ pub fn binding_for(map: &[KeyBinding], action: Action) -> Option<&KeyBinding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_virtual_keys_map_to_the_keymap() {
+        // The codes CEF actually reports for the shortcuts we bind.
+        assert_eq!(key_from_windows_vk(0x54), Some(Key::Char('t')), "VK_T");
+        assert_eq!(key_from_windows_vk(0x4C), Some(Key::Char('l')), "VK_L");
+        assert_eq!(key_from_windows_vk(0x09), Some(Key::Tab));
+        assert_eq!(key_from_windows_vk(0x1B), Some(Key::Escape));
+        assert_eq!(key_from_windows_vk(0x25), Some(Key::ArrowLeft));
+        assert_eq!(key_from_windows_vk(0x27), Some(Key::ArrowRight));
+        assert_eq!(key_from_windows_vk(0x74), Some(Key::F(5)), "VK_F5");
+        assert_eq!(key_from_windows_vk(0x7A), Some(Key::F(11)), "VK_F11");
+        assert_eq!(key_from_windows_vk(0x7B), Some(Key::F(12)), "VK_F12");
+        assert_eq!(key_from_windows_vk(0x30), Some(Key::Digit0));
+        assert_eq!(key_from_windows_vk(0xBB), Some(Key::Equals));
+        assert_eq!(key_from_windows_vk(0xBD), Some(Key::Minus));
+        // Keys nothing is bound to: the shell must let them through.
+        assert_eq!(key_from_windows_vk(0x20), None, "space");
+        assert_eq!(key_from_windows_vk(0x0D), None, "enter");
+        assert_eq!(key_from_windows_vk(0x31), None, "'1' has no binding");
+    }
+
+    #[test]
+    fn windows_virtual_keys_reach_the_bindings() {
+        let map = chrome_keymap(Platform::Windows);
+        let ctrl = Modifiers::new(true, false, false, false);
+        let key = key_from_windows_vk(0x54).expect("VK_T");
+        assert_eq!(lookup(&map, key, ctrl), Some(Action::NewTab));
+        let f11 = key_from_windows_vk(0x7A).expect("VK_F11");
+        let fullscreen = lookup(&map, f11, Modifiers::NONE);
+        assert_eq!(fullscreen, Some(Action::ToggleFullscreen));
+    }
 
     #[test]
     fn ctrl_t_opens_a_tab_on_windows_and_linux() {

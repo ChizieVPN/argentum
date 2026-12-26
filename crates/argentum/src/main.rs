@@ -147,6 +147,13 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
         let shell = shell.clone();
         move || shell.close_suggestions()
     });
+    // Keys the chrome sees before the focused widget does: the same keymap
+    // that answers CEF's key events answers these, so a shortcut no longer
+    // depends on where the caret is.
+    ui.on_shortcut({
+        let shell = shell.clone();
+        move |text, ctrl, shift, alt| shell.shortcut_from_ui(text.as_str(), ctrl, shift, alt)
+    });
 
     // The chrome follows the system colour scheme, read once at startup.
     ui.set_dark(theme::is_dark());
