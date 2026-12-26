@@ -305,12 +305,19 @@ export component MainWindow inherits Window {
     callback suggestion-move(int);
     /// Escape: hide the drop-down and forget the matches.
     callback suggestions-dismissed();
+    /// A key the chrome saw, offered to the browser's keymap: the key's text
+    /// (`"t"`, `"\u{F70E}"` for F11) plus the modifiers. Returns true when the
+    /// shell handled it; false means "not ours", so typing, `Ctrl+C` and
+    /// everything else stay with whatever widget has focus.
+    callback shortcut(string, bool, bool, bool) -> bool;
     /// The page area moved or changed size: reposition the embedded web view.
     callback viewport-changed();
 
-    /// Ctrl+L: put the caret in the address bar.
+    /// Ctrl+L: focus the address bar with everything selected, so typing
+    /// replaces the URL instead of appending to it.
     public function focus-address() {
         address.focus();
+        address.select-all();
     }
 
     /// The shell closes the menu when the page takes focus.
@@ -336,260 +343,282 @@ export component MainWindow inherits Window {
         root.viewport-changed();
     }
 
+    // Focus starts in the shortcut scope, not on a button: the first `Ctrl+T`
+    // must work without clicking anything first.
+    forward-focus: keyboard;
+
     // Entering or leaving full screen moves the page up to the window edge.
     changed chrome-height => {
         root.viewport-changed();
     }
 
-    VerticalLayout {
-        spacing: 0px;
+    // ── shortcuts ─────────────────────────────────────────────────────────
+    // Keys go through here *before* the focused widget: `capture-key-pressed`
+    // is the only callback that wins against a `TextInput`, so `Ctrl+T` means
+    // the same thing in the address bar as it does over the page. The keymap
+    // alone decides — `reject` keeps typing, `Ctrl+C`, `Ctrl+V` and the
+    // suggestion drop-down untouched.
+    keyboard := FocusScope {
+        width: parent.width;
+        height: parent.height;
 
-        // ── tab strip ──────────────────────────────────────────────────────
-        Rectangle {
-            height: 38px;
-            visible: !root.chromeless;
-            background: root.color-toolbar;
+        capture-key-pressed(event) => {
+            if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
+                return accept;
+            }
+            return reject;
+        }
 
-            VerticalLayout {
-                spacing: 0px;
+        VerticalLayout {
+            spacing: 0px;
 
-                Rectangle {
-                    height: 37px;
+            // ── tab strip ──────────────────────────────────────────────────────
+            Rectangle {
+                height: 38px;
+                visible: !root.chromeless;
+                background: root.color-toolbar;
 
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-right: 6px;
-                        padding-top: 4px;
-                        spacing: 2px;
+                VerticalLayout {
+                    spacing: 0px;
 
-                        for tab[index] in root.tabs : Tab {
-                            tab-title: tab.title;
-                            is-active: tab.active;
-                            marked: tab.container-marked;
-                            mark-color: tab.container-color;
-                            active-background: root.color-tab-active;
-                            hover-background: root.color-tab-hover;
-                            tab-text: root.color-text;
-                            close-hover: root.color-tab-close-hover;
-                            activate => {
-                                root.activate-tab(index);
+                    Rectangle {
+                        height: 37px;
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            padding-top: 4px;
+                            spacing: 2px;
+
+                            for tab[index] in root.tabs : Tab {
+                                tab-title: tab.title;
+                                is-active: tab.active;
+                                marked: tab.container-marked;
+                                mark-color: tab.container-color;
+                                active-background: root.color-tab-active;
+                                hover-background: root.color-tab-hover;
+                                tab-text: root.color-text;
+                                close-hover: root.color-tab-close-hover;
+                                activate => {
+                                    root.activate-tab(index);
+                                }
+                                close => {
+                                    root.close-tab(index);
+                                }
                             }
-                            close => {
-                                root.close-tab(index);
-                            }
-                        }
 
-                        // "+" opens the same menu: pick the container first.
-                        ToolButton {
-                            icon: @image-url("icons/plus.svg");
-                            is-checked: root.menu-open;
-                            clicked => {
-                                root.toggle-menu();
+                            // "+" opens the same menu: pick the container first.
+                            ToolButton {
+                                icon: @image-url("icons/plus.svg");
+                                is-checked: root.menu-open;
+                                clicked => {
+                                    root.toggle-menu();
+                                }
                             }
                         }
                     }
-                }
 
-                Rectangle {
-                    height: 1px;
-                    background: root.color-chrome-border;
+                    Rectangle {
+                        height: 1px;
+                        background: root.color-chrome-border;
+                    }
                 }
             }
-        }
 
-        // ── toolbar ────────────────────────────────────────────────────────
-        Rectangle {
-            height: 40px;
-            visible: !root.chromeless;
-            background: root.color-toolbar;
+            // ── toolbar ────────────────────────────────────────────────────────
+            Rectangle {
+                height: 40px;
+                visible: !root.chromeless;
+                background: root.color-toolbar;
 
-            VerticalLayout {
-                spacing: 0px;
+                VerticalLayout {
+                    spacing: 0px;
 
-                Rectangle {
-                    height: 39px;
+                    Rectangle {
+                        height: 39px;
 
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 5px;
-                        padding-bottom: 5px;
-                        spacing: 4px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
+                            spacing: 4px;
 
-                        ToolButton {
-                            icon: @image-url("icons/back.svg");
-                            is-enabled: root.can-go-back;
-                            clicked => {
-                                root.go-back();
-                            }
-                        }
-
-                        ToolButton {
-                            icon: @image-url("icons/forward.svg");
-                            is-enabled: root.can-go-forward;
-                            clicked => {
-                                root.go-forward();
-                            }
-                        }
-
-                        ToolButton {
-                            icon: @image-url("icons/reload.svg");
-                            clicked => {
-                                root.reload-or-stop();
-                            }
-                        }
-
-                        // ── address pill ───────────────────────────────────
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 30px;
-                            border-radius: 8px;
-                            background: root.color-address;
-                            border-width: 1px;
-                            border-color: address.has-focus ? root.color-accent : root.color-chrome-border;
-                            clip: true;
-
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 6px;
-                                spacing: 6px;
-
-                                // Blocker shield. Still a placeholder: the
-                                // counter and the per-site popup arrive with the
-                                // ad blocker (M2).
-                                Image {
-                                    source: @image-url("icons/shield.svg");
-                                    width: 13px;
-                                    height: 15px;
-                                    image-fit: contain;
-                                    horizontal-stretch: 0;
-                                    opacity: 0.75;
+                            ToolButton {
+                                icon: @image-url("icons/back.svg");
+                                is-enabled: root.can-go-back;
+                                clicked => {
+                                    root.go-back();
                                 }
+                            }
 
-                                address := TextInput {
-                                    horizontal-stretch: 1;
-                                    text <=> root.url-text;
-                                    color: root.color-text;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    single-line: true;
-                                    edited => {
-                                        root.omnibox-edited(root.url-text);
+                            ToolButton {
+                                icon: @image-url("icons/forward.svg");
+                                is-enabled: root.can-go-forward;
+                                clicked => {
+                                    root.go-forward();
+                                }
+                            }
+
+                            ToolButton {
+                                icon: @image-url("icons/reload.svg");
+                                clicked => {
+                                    root.reload-or-stop();
+                                }
+                            }
+
+                            // ── address pill ───────────────────────────────────
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.color-address;
+                                border-width: 1px;
+                                border-color: address.has-focus ? root.color-accent : root.color-chrome-border;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 6px;
+
+                                    // Blocker shield. Still a placeholder: the
+                                    // counter and the per-site popup arrive with the
+                                    // ad blocker (M2).
+                                    Image {
+                                        source: @image-url("icons/shield.svg");
+                                        width: 13px;
+                                        height: 15px;
+                                        image-fit: contain;
+                                        horizontal-stretch: 0;
+                                        opacity: 0.75;
                                     }
-                                    accepted => {
-                                        root.navigate(root.url-text);
-                                    }
-                                    // Up/Down walk the drop-down and fill the
-                                    // address with the highlighted URL, so Enter
-                                    // needs no special case.
-                                    key-pressed(event) => {
-                                        if (root.suggestions-open && root.suggestions.length > 0) {
-                                            if (event.text == Key.DownArrow) {
-                                                root.suggestion-move(1);
+
+                                    address := TextInput {
+                                        horizontal-stretch: 1;
+                                        text <=> root.url-text;
+                                        color: root.color-text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        single-line: true;
+                                        edited => {
+                                            root.omnibox-edited(root.url-text);
+                                        }
+                                        accepted => {
+                                            root.navigate(root.url-text);
+                                        }
+                                        // Up/Down walk the drop-down and fill the
+                                        // address with the highlighted URL, so Enter
+                                        // needs no special case.
+                                        key-pressed(event) => {
+                                            if (root.suggestions-open && root.suggestions.length > 0) {
+                                                if (event.text == Key.DownArrow) {
+                                                    root.suggestion-move(1);
+                                                    return accept;
+                                                }
+                                                if (event.text == Key.UpArrow) {
+                                                    root.suggestion-move(-1);
+                                                    return accept;
+                                                }
+                                            }
+                                            if (event.text == Key.Escape) {
+                                                root.suggestions-dismissed();
                                                 return accept;
                                             }
-                                            if (event.text == Key.UpArrow) {
-                                                root.suggestion-move(-1);
-                                                return accept;
-                                            }
+                                            return reject;
                                         }
-                                        if (event.text == Key.Escape) {
-                                            root.suggestions-dismissed();
-                                            return accept;
-                                        }
-                                        return reject;
+                                    }
+
+                                    Image {
+                                        source: @image-url("icons/star.svg");
+                                        width: 14px;
+                                        height: 14px;
+                                        image-fit: contain;
+                                        horizontal-stretch: 0;
+                                        opacity: 0.55;
                                     }
                                 }
+                            }
 
-                                Image {
-                                    source: @image-url("icons/star.svg");
-                                    width: 14px;
-                                    height: 14px;
-                                    image-fit: contain;
-                                    horizontal-stretch: 0;
-                                    opacity: 0.55;
+                            ToolButton {
+                                icon: @image-url("icons/menu.svg");
+                                is-checked: root.menu-open;
+                                clicked => {
+                                    root.toggle-menu();
                                 }
                             }
                         }
+                    }
 
-                        ToolButton {
-                            icon: @image-url("icons/menu.svg");
-                            is-checked: root.menu-open;
-                            clicked => {
-                                root.toggle-menu();
-                            }
+                    Rectangle {
+                        height: 1px;
+                        background: root.color-chrome-border;
+                    }
+                }
+            }
+
+            // ── menu ───────────────────────────────────────────────────────────
+            // Pushes the page down instead of overlaying it: the page is a native
+            // child window of CEF and cannot be painted over from Slint.
+            Rectangle {
+                height: root.popup-height;
+                visible: root.menu-open;
+                clip: true;
+                background: root.color-menu;
+
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 2px;
+
+                    for entry[index] in root.menu-entries : MenuRow {
+                        label: entry.label;
+                        marked: entry.marked;
+                        accent: entry.accent;
+                        text-color: root.color-text;
+                        hover-color: root.color-menu-hover;
+                        clicked => {
+                            root.close-menu();
+                            root.menu-selected(index);
                         }
                     }
                 }
-
-                Rectangle {
-                    height: 1px;
-                    background: root.color-chrome-border;
-                }
             }
-        }
 
-        // ── menu ───────────────────────────────────────────────────────────
-        // Pushes the page down instead of overlaying it: the page is a native
-        // child window of CEF and cannot be painted over from Slint.
-        Rectangle {
-            height: root.popup-height;
-            visible: root.menu-open;
-            clip: true;
-            background: root.color-menu;
+            // ── omnibox drop-down ──────────────────────────────────────────────
+            // Sits under the toolbar and pushes the page down, exactly like the
+            // menu: the page is a native CEF child window, so nothing can be drawn
+            // on top of it.
+            Rectangle {
+                height: root.suggestions-open ? (root.suggestions.length * 44px + 8px) : 0px;
+                visible: root.suggestions-open;
+                clip: true;
+                background: root.color-menu;
 
-            VerticalLayout {
-                padding: 4px;
-                spacing: 2px;
+                VerticalLayout {
+                    padding: 4px;
+                    spacing: 0px;
 
-                for entry[index] in root.menu-entries : MenuRow {
-                    label: entry.label;
-                    marked: entry.marked;
-                    accent: entry.accent;
-                    text-color: root.color-text;
-                    hover-color: root.color-menu-hover;
-                    clicked => {
-                        root.close-menu();
-                        root.menu-selected(index);
+                    for item[index] in root.suggestions : SuggestionRow {
+                        row-title: item.title;
+                        row-url: item.url;
+                        selected: index == root.suggestion-selected;
+                        text-color: root.color-text;
+                        muted-color: root.color-text-muted;
+                        hover-color: root.color-menu-hover;
+                        clicked => {
+                            root.close-suggestions();
+                            root.suggestion-chosen(index);
+                        }
                     }
                 }
             }
-        }
 
-        // ── omnibox drop-down ──────────────────────────────────────────────
-        // Sits under the toolbar and pushes the page down, exactly like the
-        // menu: the page is a native CEF child window, so nothing can be drawn
-        // on top of it.
-        Rectangle {
-            height: root.suggestions-open ? (root.suggestions.length * 44px + 8px) : 0px;
-            visible: root.suggestions-open;
-            clip: true;
-            background: root.color-menu;
-
-            VerticalLayout {
-                padding: 4px;
-                spacing: 0px;
-
-                for item[index] in root.suggestions : SuggestionRow {
-                    row-title: item.title;
-                    row-url: item.url;
-                    selected: index == root.suggestion-selected;
-                    text-color: root.color-text;
-                    muted-color: root.color-text-muted;
-                    hover-color: root.color-menu-hover;
-                    clicked => {
-                        root.close-suggestions();
-                        root.suggestion-chosen(index);
-                    }
-                }
+            // ── page area ──────────────────────────────────────────────────────
+            // Covered by the embedded CEF view; the colour shows for the moment
+            // before the first paint.
+            Rectangle {
+                background: root.color-page-base;
             }
-        }
-
-        // ── page area ──────────────────────────────────────────────────────
-        // Covered by the embedded CEF view; the colour shows for the moment
-        // before the first paint.
-        Rectangle {
-            background: root.color-page-base;
         }
     }
 }

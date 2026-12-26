@@ -46,8 +46,8 @@ pub use chrome_import::{
 pub use containers::{Color, Container, ContainerId, ContainerStore};
 pub use history::{History, HistoryEntry, HistoryRecord};
 pub use shortcuts::{
-    binding_for, chrome_keymap, default_keymap, lookup, Action, Key, KeyBinding, Modifiers,
-    Platform,
+    binding_for, chrome_keymap, default_keymap, key_from_windows_vk, lookup, Action, Key,
+    KeyBinding, Modifiers, Platform,
 };
 pub use tabs::{Tab, TabId, TabManager};
 pub use url_bar::{resolve, Navigation, SearchEngine};

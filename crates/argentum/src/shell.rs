@@ -20,6 +20,8 @@ use std::time::Duration;
 
 use argentum_core::containers::{Color, ContainerId, ContainerStore};
 use argentum_core::history::History;
+use argentum_core::shortcuts::{default_keymap, key_from_windows_vk, lookup, Action, Modifiers};
+use argentum_core::shortcuts::{Key as ShortcutKey, KeyBinding};
 use argentum_core::tabs::{TabId, TabManager};
 use argentum_core::url_bar::{resolve, SearchEngine};
 use argentum_ui as ui;
@@ -106,6 +108,9 @@ struct State {
     history_dirty: bool,
     /// Matches currently shown in the drop-down, in display order.
     suggestions: Vec<Suggestion>,
+    /// Chrome's keymap from `argentum-core`; the only place a key combination
+    /// is turned into an action, for both the page and the address bar.
+    keymap: Vec<KeyBinding>,
 }
 
 /// Handle shared by the Slint callbacks and every CEF handler.
@@ -142,6 +147,7 @@ impl Shell {
                 history_path,
                 history_dirty: false,
                 suggestions: Vec::new(),
+                keymap: default_keymap(),
             })),
         }
     }
@@ -803,33 +809,120 @@ impl Shell {
 
     // ── keyboard shortcuts ────────────────────────────────────────────────
     //
-    // Intercepted in CEF's `on_pre_key_event`, i.e. while a page has focus. Keys
-    // typed into the address bar do not reach this path yet; the "+" button, the
-    // tab strip and the address bar itself cover the mouse-only workflow. A real
-    // window-level key hook is M1 work (see docs/build-windows.md).
+    // Two inputs, one keymap:
+    //   * over a page  — CEF's `on_pre_key_event` reports a virtual-key code;
+    //   * in the chrome — Slint's `capture-key-pressed` on the root scope runs
+    //     before the focused widget, so `Ctrl+T` also works from the address
+    //     bar and nothing has to guess where the caret is.
+    // Both convert to `Key` + `Modifiers` and ask `argentum-core` what to do.
 
+    /// A key pressed over the page, as CEF reports it (virtual-key code).
     /// Returns true when the shortcut was consumed.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub fn handle_shortcut(&self, key: i32, ctrl: bool, shift: bool, alt: bool) -> bool {
-        use keycodes::*;
+    pub fn handle_shortcut(&self, vk: i32, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let Some(key) = key_from_windows_vk(vk) else {
+            return false;
+        };
+        self.shortcut(key, Modifiers::new(ctrl, shift, alt, false))
+    }
 
-        match (ctrl, shift, alt, key) {
-            (true, true, false, T) => self.reopen_closed_tab(),
-            (true, false, false, T) => self.new_tab(),
-            (true, false, false, W) => self.close_active_tab(),
-            (true, false, false, L) => {
-                if let Some(ui) = self.ui() {
-                    ui.invoke_focus_address();
-                }
+    /// A key pressed while the chrome has focus. Slint captures these before
+    /// the focused widget (address bar, tab strip, buttons), so it hands every
+    /// combination to the shell: the same keymap answers, and `false` sends the
+    /// key back to the widget that expects it.
+    pub fn shortcut_from_ui(&self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let Some(key) = ui::shortcut_key(text) else {
+            return false;
+        };
+        self.shortcut(key, Modifiers::new(ctrl, shift, alt, false))
+    }
+
+    /// Runs the action bound to `key` + `mods`; `false` means "not a browser
+    /// shortcut", so the caller must let the key through.
+    pub fn shortcut(&self, key: ShortcutKey, mods: Modifiers) -> bool {
+        let action = {
+            let state = self.state.borrow();
+            lookup(&state.keymap, key, mods)
+        };
+        match action {
+            Some(action) => self.perform(action),
+            None => false,
+        }
+    }
+
+    /// One action, one place: every input path ends up here.
+    ///
+    /// Returning `false` means "not built yet", and the key is then *not*
+    /// swallowed — better than silently eating `Ctrl+H` and doing nothing.
+    fn perform(&self, action: Action) -> bool {
+        match action {
+            Action::NewTab => {
+                self.new_tab();
             }
-            (true, false, false, R) => self.reload_or_stop(),
-            (false, false, false, F11) => self.toggle_fullscreen(),
-            (false, false, false, F5) => self.reload_or_stop(),
-            (true, false, false, TAB) => self.cycle_tab(true),
-            (true, true, false, TAB) => self.cycle_tab(false),
-            (false, false, true, LEFT) => self.go_back(),
-            (false, false, true, RIGHT) => self.go_forward(),
-            _ => return false,
+            Action::CloseTab => {
+                self.close_active_tab();
+            }
+            Action::ReopenClosedTab => {
+                self.reopen_closed_tab();
+            }
+            Action::NextTab => {
+                self.cycle_tab(true);
+            }
+            Action::PreviousTab => {
+                self.cycle_tab(false);
+            }
+            Action::FocusAddressBar => {
+                let Some(ui) = self.ui() else {
+                    return false;
+                };
+                ui.invoke_focus_address();
+            }
+            // Both go through the same call: `reload_ignore_cache` is not wired
+            // yet, and a plain reload beats a shortcut that does nothing.
+            Action::Reload | Action::HardReload => {
+                self.reload_or_stop();
+            }
+            Action::Stop => {
+                let Some(browser) = self.active_browser() else {
+                    return false;
+                };
+                browser.stop_load();
+            }
+            Action::Back => {
+                self.go_back();
+            }
+            Action::Forward => {
+                self.go_forward();
+            }
+            Action::ToggleFullscreen => {
+                self.toggle_fullscreen();
+            }
+            Action::DuplicateTab => {
+                let tab = {
+                    let state = self.state.borrow();
+                    let active = state.manager.active_tab();
+                    active.map(|tab| (tab.url().to_string(), tab.container()))
+                };
+                let Some((url, container)) = tab else {
+                    return false;
+                };
+                self.open_tab_in(container, &url);
+            }
+            Action::Quit => {
+                self.close();
+            }
+            // Not built yet: windows, bookmarks, the history/downloads pages,
+            // find-in-page, zoom and DevTools.
+            Action::NewWindow
+            | Action::NewIncognitoWindow
+            | Action::BookmarkCurrentPage
+            | Action::OpenHistory
+            | Action::OpenDownloads
+            | Action::OpenBookmarks
+            | Action::FindInPage
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::ToggleDevTools => return false,
         }
         true
     }
@@ -1030,34 +1123,6 @@ impl Default for Shell {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Virtual-key codes used by the shortcut table. Copied here instead of pulling
-/// in `Win32_UI_Input_KeyboardAndMouse` for nine constants.
-#[cfg(target_os = "windows")]
-mod keycodes {
-    pub const F11: i32 = 0x7a;
-    pub const T: i32 = 0x54;
-    pub const W: i32 = 0x57;
-    pub const L: i32 = 0x4c;
-    pub const R: i32 = 0x52;
-    pub const F5: i32 = 0x74;
-    pub const TAB: i32 = 0x09;
-    pub const LEFT: i32 = 0x25;
-    pub const RIGHT: i32 = 0x27;
-}
-
-#[cfg(not(target_os = "windows"))]
-mod keycodes {
-    pub const F11: i32 = 0;
-    pub const T: i32 = 0;
-    pub const W: i32 = 0;
-    pub const L: i32 = 0;
-    pub const R: i32 = 0;
-    pub const F5: i32 = 0;
-    pub const TAB: i32 = 0;
-    pub const LEFT: i32 = 0;
-    pub const RIGHT: i32 = 0;
 }
 
 // ── platform glue ─────────────────────────────────────────────────────────

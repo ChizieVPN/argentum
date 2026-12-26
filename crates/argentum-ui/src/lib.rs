@@ -6,4 +6,8 @@
 //! owns the window and the web view, and drives the properties and callbacks
 //! declared in `ui/main.slint`.
 
+pub mod keys;
+
+pub use keys::shortcut_key;
+
 slint::include_modules!();

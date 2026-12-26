@@ -9,6 +9,9 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Only for the shortcut keymap: `argentum-core` has no CEF and no display, so
+# this keeps the UI crate buildable and testable in CI.
+argentum-core.workspace = true
 slint.workspace = true
 
 [build-dependencies]
