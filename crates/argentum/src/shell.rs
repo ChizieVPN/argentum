@@ -14,14 +14,17 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use argentum_core::containers::{Color, ContainerId, ContainerStore};
+use argentum_core::history::History;
 use argentum_core::tabs::{TabId, TabManager};
 use argentum_core::url_bar::{resolve, SearchEngine};
 use argentum_ui as ui;
 
+use crate::history_store;
 use crate::paths;
 use cef::*;
 use raw_window_handle::HasWindowHandle;
@@ -34,6 +37,15 @@ const START_PAGE_HTML: &str = include_str!("../pages/start.html");
 
 /// Used when the start page cannot be written to disk.
 const FALLBACK_URL: &str = "https://example.com/";
+
+/// How many rows the omnibox drop-down shows. Chrome and Firefox settle on
+/// six to eight; more than that and the list stops fitting under the toolbar.
+const MAX_SUGGESTIONS: usize = 6;
+
+/// Visits are written to disk a few seconds apart instead of on every page
+/// load: browsing a site with redirects would otherwise rewrite the whole file
+/// several times a second.
+const HISTORY_SAVE_DELAY: Duration = Duration::from_secs(3);
 
 /// Writes the bundled start page and returns its `file://` URL.
 fn install_start_page() -> String {
@@ -63,6 +75,12 @@ struct PendingTab {
     container: ContainerId,
 }
 
+/// One row of the omnibox drop-down, owned by the shell; Slint gets a copy.
+struct Suggestion {
+    title: String,
+    url: String,
+}
+
 struct State {
     ui: Option<slint::Weak<ui::MainWindow>>,
     manager: TabManager,
@@ -81,6 +99,13 @@ struct State {
     shutting_down: bool,
     /// `file://` URL of the bundled start page.
     start_page: String,
+    /// Visited pages, loaded at startup and saved lazily.
+    history: History,
+    history_path: PathBuf,
+    /// Something was recorded since the last write.
+    history_dirty: bool,
+    /// Matches currently shown in the drop-down, in display order.
+    suggestions: Vec<Suggestion>,
 }
 
 /// Handle shared by the Slint callbacks and every CEF handler.
@@ -91,6 +116,11 @@ pub struct Shell {
 
 impl Shell {
     pub fn new() -> Self {
+        let history_path = paths::history_file();
+        let history = history_store::load(&history_path);
+        if !history.is_empty() {
+            eprintln!("argentum: {} history entries loaded", history.len());
+        }
         Shell {
             state: Rc::new(RefCell::new(State {
                 ui: None,
@@ -108,6 +138,10 @@ impl Shell {
                 context_ready: false,
                 shutting_down: false,
                 start_page: install_start_page(),
+                history,
+                history_path,
+                history_dirty: false,
+                suggestions: Vec::new(),
             })),
         }
     }
@@ -369,6 +403,8 @@ impl Shell {
                 ui.set_menu_open(false);
             }
         }
+        // Clicking the page dismisses the omnibox drop-down as well.
+        self.close_suggestions();
     }
 
     /// Index 0 is the unnamed session; the rest follow `ContainerStore::all`.
@@ -515,9 +551,164 @@ impl Shell {
         }
     }
 
+    // ── omnibox suggestions ───────────────────────────────────────────────
+
+    /// The user typed in the address bar: rank the history and show the
+    /// drop-down. The ranking (host before URL before title, then frecency and
+    /// recency) lives in `argentum-core::history`.
+    pub fn omnibox_edited(&self, text: &str) {
+        let now = unix_now();
+        let suggestions: Vec<Suggestion> = {
+            let state = self.state.borrow();
+            state
+                .history
+                .search(text, now, MAX_SUGGESTIONS)
+                .into_iter()
+                .map(|entry| {
+                    let title = if entry.title().is_empty() {
+                        entry.url()
+                    } else {
+                        entry.title()
+                    };
+                    Suggestion {
+                        title: title.to_string(),
+                        url: entry.url().to_string(),
+                    }
+                })
+                .collect()
+        };
+
+        let rows: Vec<ui::SuggestionItem> = suggestions
+            .iter()
+            .map(|suggestion| ui::SuggestionItem {
+                title: SharedString::from(suggestion.title.as_str()),
+                url: SharedString::from(suggestion.url.as_str()),
+            })
+            .collect();
+        let open = !rows.is_empty();
+        self.state.borrow_mut().suggestions = suggestions;
+
+        if let Some(ui) = self.ui() {
+            let model: ModelRc<ui::SuggestionItem> = ModelRc::new(VecModel::from(rows));
+            ui.set_suggestions(model);
+            ui.set_suggestion_selected(-1);
+            // Changing this resizes the page area, which fires `viewport-changed`.
+            ui.set_suggestions_open(open);
+        }
+    }
+
+    /// Up/Down: walk the drop-down and fill the address bar with the highlighted
+    /// URL, so Enter then needs no special case.
+    pub fn move_suggestion(&self, delta: i32) {
+        let count = self.state.borrow().suggestions.len();
+        if count == 0 {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let current = ui.get_suggestion_selected();
+        let next = if current < 0 {
+            if delta >= 0 {
+                0
+            } else {
+                count as i32 - 1
+            }
+        } else {
+            (current + delta).rem_euclid(count as i32)
+        };
+        let url = self.state.borrow().suggestions[next as usize].url.clone();
+        ui.set_suggestion_selected(next);
+        ui.set_url_text(SharedString::from(url));
+    }
+
+    /// A row was clicked: load it in the active tab.
+    pub fn choose_suggestion(&self, index: usize) {
+        let Some(url) = self
+            .state
+            .borrow()
+            .suggestions
+            .get(index)
+            .map(|suggestion| suggestion.url.clone())
+        else {
+            return;
+        };
+        self.navigate(&url);
+    }
+
+    /// Hides the drop-down and drops the matches. Called from Escape, from a
+    /// navigation, and whenever the page takes focus.
+    pub fn close_suggestions(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.suggestions.is_empty() {
+                return;
+            }
+            state.suggestions.clear();
+        }
+        if let Some(ui) = self.ui() {
+            ui.set_suggestions_open(false);
+            ui.set_suggestion_selected(-1);
+            let empty: ModelRc<ui::SuggestionItem> =
+                ModelRc::new(VecModel::from(Vec::<ui::SuggestionItem>::new()));
+            ui.set_suggestions(empty);
+        }
+    }
+
+    // ── history ───────────────────────────────────────────────────────────
+
+    /// A page finished loading: remember it. Only `http(s)` is stored, so the
+    /// bundled `file://` start page never pollutes the ranking.
+    fn record_visit(&self, tab_id: u64) {
+        let (url, title) = {
+            let state = self.state.borrow();
+            match state
+                .manager
+                .tabs()
+                .iter()
+                .find(|tab| tab.id().get() == tab_id)
+            {
+                Some(tab) => (tab.url().to_string(), tab.title().to_string()),
+                None => return,
+            }
+        };
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.history.record(&url, &title, unix_now());
+            state.history_dirty = true;
+        }
+        self.schedule_history_save();
+    }
+
+    fn schedule_history_save(&self) {
+        let shell = self.clone();
+        slint::Timer::single_shot(HISTORY_SAVE_DELAY, move || shell.save_history());
+    }
+
+    /// Writes the history if anything was recorded since the last write.
+    fn save_history(&self) {
+        let (path, history) = {
+            let mut state = self.state.borrow_mut();
+            if !state.history_dirty {
+                return;
+            }
+            state.history_dirty = false;
+            (state.history_path.clone(), state.history.clone())
+        };
+        if let Err(error) = history_store::save(&path, &history) {
+            eprintln!(
+                "argentum: cannot save the history to {}: {error}",
+                path.display()
+            );
+        }
+    }
+
     // ── navigation (always on the active tab) ─────────────────────────────
 
     pub fn navigate(&self, input: &str) {
+        // Enter with the drop-down open must not leave a stale list behind.
+        self.close_suggestions();
         let Some(target) = resolve(input, SearchEngine::default()).target() else {
             return;
         };
@@ -564,6 +755,7 @@ impl Shell {
 
     /// Window close: let CEF tear the browsers down first, then quit Slint.
     pub fn close(&self) {
+        self.save_history();
         let browsers: Vec<Browser> = {
             let mut state = self.state.borrow_mut();
             state.shutting_down = true;
@@ -675,6 +867,11 @@ impl Shell {
         can_go_back: bool,
         can_go_forward: bool,
     ) {
+        if !is_loading {
+            // The address and title have both arrived by now, which is exactly
+            // what the history needs.
+            self.record_visit(tab_id);
+        }
         if let Some(id) = self.find_tab(tab_id) {
             let mut state = self.state.borrow_mut();
             if let Some(tab) = state.manager.get_mut(id) {
@@ -780,6 +977,14 @@ impl Shell {
         let model: ModelRc<ui::TabItem> = ModelRc::new(VecModel::from(items));
         ui.set_tabs(model);
     }
+}
+
+/// Seconds since the Unix epoch, as the history's ranking wants it.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
 }
 
 /// Fully transparent, used for "no container marker".
