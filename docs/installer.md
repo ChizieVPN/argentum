@@ -9,7 +9,7 @@
 
 | Файл / папка | Размер (примерно) | Зачем |
 |---|---|---|
-| `argentum.exe` | 5–15 МБ | сам браузер |
+| `argentum-browser.exe` | 5–15 МБ | сам браузер (имя выбрано так, чтобы Discord не принимал его за игру Argentum Online) |
 | `libcef.dll` | ~200 МБ | Chromium |
 | `chrome_elf.dll`, `icudtl.dat`, `*.pak`, `v8_context_snapshot.bin` | 20–40 МБ | ресурсы и данные движка |
 | `locales/`, `resources/` | 10–20 МБ | локализации и ресурсы Chromium |

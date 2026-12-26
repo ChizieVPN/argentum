@@ -9,7 +9,13 @@ authors.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "argentum"
+# Not `argentum.exe`. Discord guesses the running "game" by executable name
+# against a database of ~26 000 titles, and `argentum.exe` is an old MMORPG
+# called "Argentum Online" — the browser showed up in everyone's Discord status
+# as that game, with a play timer. `argentum-browser` matches nothing. Renaming a
+# shipped binary breaks shortcuts and installers, so it is done once, now, while
+# nothing depends on the name yet (`docs/build-windows.md`).
+name = "argentum-browser"
 path = "src/main.rs"
 
 [dependencies]

@@ -70,16 +70,26 @@ jobs:
           restore-keys: |
             cef-${{ runner.os }}-
 
+      # `--debug` is not a cargo flag for `build` (debug is simply the default),
+      # so only the release profile passes a flag.
       - name: Build
         if: steps.gate.outputs.present == 'true'
-        run: cargo build --${{ inputs.profile }} -p argentum
+        shell: bash
+        run: |
+          if [ "${{ inputs.profile }}" = "release" ]; then
+            cargo build --release -p argentum
+          else
+            cargo build -p argentum
+          fi
 
       - uses: actions/upload-artifact@v4
         if: steps.gate.outputs.present == 'true'
         with:
           name: argentum-${{ runner.os }}-${{ inputs.profile }}
+          # The binary is `argentum-browser`, not `argentum`: Discord matches
+          # running executables by name and `argentum.exe` is a registered game
+          # ("Argentum Online"), see crates/argentum/Cargo.toml.
           path: |
-            target/${{ inputs.profile }}/argentum
-            target/${{ inputs.profile }}/argentum.exe
-            target/${{ inputs.profile }}/argentum.app
+            target/${{ inputs.profile }}/argentum-browser
+            target/${{ inputs.profile }}/argentum-browser.exe
           if-no-files-found: warn
