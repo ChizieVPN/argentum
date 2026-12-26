@@ -242,8 +242,12 @@ component SuggestionRow inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: root.window-title;
-    width: 1200px;
-    height: 800px;
+    // **No** fixed `width`/`height` here. A fixed size makes the layout report
+    // `min == max`, and Slint then creates a *non-resizable* window: maximise is
+    // greyed out and the edge cannot be dragged. The initial size is asked for
+    // from Rust (`Window::set_size`), which is a resize, not a constraint.
+    min-width: 480px;
+    min-height: 320px;
 
     // ── theme ──────────────────────────────────────────────────────────────
     // The shell sets `dark` from the system setting at startup. Shades follow
@@ -276,8 +280,11 @@ export component MainWindow inherits Window {
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in property <bool> is-loading: false;
+    /// F11: the chrome is hidden and the page fills the whole window. Slint
+    /// draws nothing but the page area then, and the CEF view starts at y = 0.
+    in-out property <bool> chromeless: false;
     /// Height of tab strip + toolbar; the shell reads this to place the CEF view.
-    in property <length> chrome-height: 78px;
+    out property <length> chrome-height: root.chromeless ? 0px : 78px;
     /// Space taken by the open menu or suggestion list; the CEF view moves down
     /// by exactly this much.
     out property <length> popup-height: root.menu-open ? (root.menu-entries.length * 30px + 8px) : (root.suggestions-open ? (root.suggestions.length * 44px + 8px) : 0px);
@@ -329,12 +336,18 @@ export component MainWindow inherits Window {
         root.viewport-changed();
     }
 
+    // Entering or leaving full screen moves the page up to the window edge.
+    changed chrome-height => {
+        root.viewport-changed();
+    }
+
     VerticalLayout {
         spacing: 0px;
 
         // ── tab strip ──────────────────────────────────────────────────────
         Rectangle {
             height: 38px;
+            visible: !root.chromeless;
             background: root.color-toolbar;
 
             VerticalLayout {
@@ -387,6 +400,7 @@ export component MainWindow inherits Window {
         // ── toolbar ────────────────────────────────────────────────────────
         Rectangle {
             height: 40px;
+            visible: !root.chromeless;
             background: root.color-toolbar;
 
             VerticalLayout {

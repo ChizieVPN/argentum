@@ -161,6 +161,12 @@ fn run(shell: &Shell) -> Result<(), slint::PlatformError> {
         }
     });
 
+    // The initial size is asked for here, not with `width`/`height` in Slint: a
+    // fixed size gives the layout `min == max`, and Slint then hands winit a
+    // window with `set_resizable(false)` — maximise and edge dragging die with
+    // it. A `set_size` is just a resize, so the window stays resizable.
+    ui.window().set_size(slint::LogicalSize::new(1200.0, 800.0));
+
     ui.show()?;
 
     slint::Timer::single_shot(FIRST_FRAME_DELAY, {
