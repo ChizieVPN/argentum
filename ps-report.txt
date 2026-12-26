@@ -1,0 +1,5 @@
+bootstrap.ps1:95: Variable reference is not valid. ':' was not followed by a valid variable name character. Consider using ${} to delimit the name.
+    >>> $label:
+ok: check-prereqs.ps1
+ok: uninstall.ps1
+pwsh: 7.6.11
