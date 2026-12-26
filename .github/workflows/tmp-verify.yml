@@ -1,0 +1,38 @@
+# Temporary: formats the tree and proves the CEF shell compiles. Deleted before
+# the pull request is merged.
+name: tmp verify
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  go:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all
+      - name: Build the CEF shell
+        shell: bash
+        run: |
+          set +e
+          cargo build -p argentum > build-report.txt 2>&1
+          code=$?
+          echo "exit=$code" >> build-report.txt
+          tail -25 build-report.txt
+      - name: Commit what changed
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet && echo 'nothing to commit' && exit 0
+          git commit -m '[tmp-verify] fmt + shell build'
+          git push
