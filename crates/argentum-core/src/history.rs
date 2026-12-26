@@ -185,7 +185,12 @@ impl History {
             if record.url.trim().is_empty() {
                 continue;
             }
-            history.upsert(&record.url, &record.title, record.visit_count.max(1), record.last_visit);
+            history.upsert(
+                &record.url,
+                &record.title,
+                record.visit_count.max(1),
+                record.last_visit,
+            );
         }
         history
     }
@@ -492,14 +497,20 @@ mod tests {
             },
         ]);
 
-        assert_eq!(restored.len(), 2, "the blank URL is dropped, the duplicate merged");
+        assert_eq!(
+            restored.len(),
+            2,
+            "the blank URL is dropped, the duplicate merged"
+        );
         let entry = restored.get("https://Example.COM/a").expect("entry");
         assert_eq!(entry.host(), "example.com");
         assert_eq!(entry.visit_count(), 5);
         assert_eq!(entry.last_visit(), NOW);
         assert_eq!(entry.title(), "First", "an empty title never overwrites");
         assert_eq!(
-            restored.get("https://b.test/").map(HistoryEntry::visit_count),
+            restored
+                .get("https://b.test/")
+                .map(HistoryEntry::visit_count),
             Some(1),
             "a zero visit count is read as one visit"
         );
