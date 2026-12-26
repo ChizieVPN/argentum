@@ -68,6 +68,17 @@ cargo run -p argentum-cli -- "rust browser"
 cargo run -p argentum        # окно Argentum + встроенная стартовая страница
 ```
 
+Профиль браузера живёт отдельно от кода (`%LOCALAPPDATA%\Argentum`: история,
+куки, контейнеры), поэтому обновления не ломают данные. Если нужно проверить
+что-то **с чистого листа**, есть скрипт-деинсталлятор:
+
+```powershell
+.\scripts\uninstall.ps1 -DryRun   # только показать, что нашлось и сколько занимает
+.\scripts\uninstall.ps1           # снести профиль, ярлыки, установленную копию
+.\scripts\uninstall.ps1 -Build    # вдобавок target\ (exe + скачанный CEF), «полный ноль»
+cargo run -p argentum              # и запустить как в первый раз
+```
+
 На Linux для сборки `argentum-ui` нужны dev-пакеты Slint (на Windows ничего
 дополнительно не требуется):
 
@@ -137,7 +148,8 @@ argentum/
 │   └── ui-architecture.md # разбор вариантов UI и принятое решение
 ├── scripts/
 │   ├── bootstrap.ps1      # ставит на Windows всё нужное и качает зависимости
-│   └── check-prereqs.ps1  # проверка тулчейна без установки
+│   ├── check-prereqs.ps1  # проверка тулчейна без установки
+│   └── uninstall.ps1      # находит и удаляет все файлы браузера (чистый лист)
 └── .github/workflows/
     ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu, windows)
     └── cef.yml            # сборка CEF-оболочки, только workflow_dispatch
