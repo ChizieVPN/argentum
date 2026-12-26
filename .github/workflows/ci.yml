@@ -29,6 +29,33 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+  powershell:
+    name: powershell scripts
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Parses (does not run) every script: the sandbox that writes the code has
+      # no PowerShell, so this is the only place a syntax error gets caught
+      # before the user does.
+      - name: Parse scripts/*.ps1
+        shell: pwsh
+        run: |
+          $problems = 0
+          foreach ($file in Get-ChildItem scripts/*.ps1) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              foreach ($error in $errors) {
+                Write-Host "::error file=scripts/$($file.Name),line=$($error.Extent.StartLineNumber)::$($error.Message)"
+              }
+              $problems++
+            } else {
+              Write-Host "ok: $($file.Name)"
+            }
+          }
+          if ($problems -gt 0) { exit 1 }
+
   clippy:
     name: clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
