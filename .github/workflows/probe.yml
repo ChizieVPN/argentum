@@ -1,0 +1,60 @@
+name: probe
+
+# Throwaway: reproduces ci.yml's checks and reports the output through check-run
+# annotations, because run logs are not reachable from the dev sandbox.
+on:
+  push:
+    branches: [arena/2afc4d04-argentum]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Slint build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev
+      - name: Collect
+        shell: bash
+        run: |
+          set +e
+          cargo fmt --all --check > fmt.txt 2>&1
+          echo "fmt=$?" >> status.txt
+          cargo clippy -p argentum-core -p argentum-cli -p argentum-ui --all-targets -- -D warnings > clippy.txt 2>&1
+          echo "clippy=$?" >> status.txt
+          cargo test -p argentum-core -p argentum-ui > test.txt 2>&1
+          echo "test=$?" >> status.txt
+          cat status.txt
+          {
+            head -40 fmt.txt
+            echo "--- clippy ---"
+            grep -E "^(error|warning)" -A4 clippy.txt | head -30
+            echo "--- test ---"
+            grep -nE "FAILED|panicked|assertion|left:|right:" test.txt | head -15
+            tail -8 test.txt
+          } > summary.txt 2>&1
+      - name: Report
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, urllib.parse
+          for name in ("status.txt", "summary.txt"):
+              if not os.path.exists(name):
+                  continue
+              text = open(name, encoding="utf-8", errors="replace").read()
+              title = name.split(".")[0]
+              print(f"::error title={title}::" + urllib.parse.quote(text, safe=""))
+          PY
