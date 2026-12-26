@@ -92,7 +92,9 @@ function Install-Winget($id, $label, [string[]]$extra = @()) {
     }
     # Самые частые «не 0»: пакет уже стоит в другой редакции, winget просит
     # перезапуск или установщик вернул «требуется перезагрузка».
-    Write-Warn "$label: winget вернул код $LASTEXITCODE — проверь вручную (docs/build-windows.md)"
+    # `${label}` with braces: `"$label:"` makes PowerShell look for a scope
+    # named after the variable and fails to parse.
+    Write-Warn "${label}: winget вернул код $LASTEXITCODE — проверь вручную (docs/build-windows.md)"
     Update-Path
     return $false
 }
