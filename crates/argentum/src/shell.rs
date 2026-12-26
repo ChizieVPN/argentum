@@ -144,7 +144,7 @@ impl Shell {
             state: Rc::new(RefCell::new(State {
                 ui: None,
                 manager: TabManager::new(),
-                containers: ContainerStore::with_defaults(),
+                containers,
                 contexts: BTreeMap::new(),
                 browsers: BTreeMap::new(),
                 pending: VecDeque::new(),
