@@ -18,7 +18,6 @@
 //! assert_ne!(store.storage_key(personal), store.storage_key(work));
 //! ```
 
-
 use serde::{Deserialize, Serialize};
 /// Stable identifier of a container.
 ///
@@ -179,7 +178,11 @@ impl ContainerStore {
                 return false;
             }
         }
-        match self.containers.iter_mut().find(|container| container.id == id) {
+        match self
+            .containers
+            .iter_mut()
+            .find(|container| container.id == id)
+        {
             Some(container) => {
                 container.name = name.to_string();
                 true
@@ -190,7 +193,11 @@ impl ContainerStore {
 
     /// Recolours a container, keeping its cache and its tabs.
     pub fn recolor(&mut self, id: ContainerId, color: Color) -> bool {
-        match self.containers.iter_mut().find(|container| container.id == id) {
+        match self
+            .containers
+            .iter_mut()
+            .find(|container| container.id == id)
+        {
             Some(container) => {
                 container.color = color;
                 true
