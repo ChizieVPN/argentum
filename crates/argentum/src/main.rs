@@ -12,6 +12,7 @@
     windows_subsystem = "windows"
 )]
 
+mod container_store;
 mod history_store;
 mod paths;
 mod shell;

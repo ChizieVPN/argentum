@@ -52,8 +52,8 @@ pub enum Key {
     Equals,
     /// `-`.
     Minus,
-    /// `0`.
-    Digit0,
+    /// A digit row key, `Digit(0)` for `0`.
+    Digit(u8),
 }
 
 impl Key {
@@ -68,7 +68,7 @@ impl Key {
             Key::F(number) => format!("F{number}"),
             Key::Equals => "=".to_string(),
             Key::Minus => "-".to_string(),
-            Key::Digit0 => "0".to_string(),
+            Key::Digit(number) => number.to_string(),
         }
     }
 }
@@ -198,13 +198,15 @@ pub enum Action {
     ToggleFullscreen,
     /// Duplicate the current tab.
     DuplicateTab,
+    /// Open a new tab in the n-th container (1-based, in menu order).
+    NewTabInContainer(u8),
     /// Quit the browser.
     Quit,
 }
 
 impl Action {
     /// Every action, for settings screens and tests.
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 34] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NewIncognitoWindow,
@@ -229,37 +231,47 @@ impl Action {
         Action::ToggleDevTools,
         Action::ToggleFullscreen,
         Action::DuplicateTab,
+        Action::NewTabInContainer(1),
+        Action::NewTabInContainer(2),
+        Action::NewTabInContainer(3),
+        Action::NewTabInContainer(4),
+        Action::NewTabInContainer(5),
+        Action::NewTabInContainer(6),
+        Action::NewTabInContainer(7),
+        Action::NewTabInContainer(8),
+        Action::NewTabInContainer(9),
         Action::Quit,
     ];
 
     /// Stable identifier, used as a key when saving custom keymaps.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Action::NewTab => "new-tab",
-            Action::NewWindow => "new-window",
-            Action::NewIncognitoWindow => "new-incognito-window",
-            Action::CloseTab => "close-tab",
-            Action::ReopenClosedTab => "reopen-closed-tab",
-            Action::NextTab => "next-tab",
-            Action::PreviousTab => "previous-tab",
-            Action::FocusAddressBar => "focus-address-bar",
-            Action::Reload => "reload",
-            Action::HardReload => "hard-reload",
-            Action::Stop => "stop",
-            Action::Back => "back",
-            Action::Forward => "forward",
-            Action::BookmarkCurrentPage => "bookmark-current-page",
-            Action::OpenHistory => "open-history",
-            Action::OpenDownloads => "open-downloads",
-            Action::OpenBookmarks => "open-bookmarks",
-            Action::FindInPage => "find-in-page",
-            Action::ZoomIn => "zoom-in",
-            Action::ZoomOut => "zoom-out",
-            Action::ZoomReset => "zoom-reset",
-            Action::ToggleDevTools => "toggle-devtools",
-            Action::ToggleFullscreen => "toggle-fullscreen",
-            Action::DuplicateTab => "duplicate-tab",
-            Action::Quit => "quit",
+            Action::NewTab => "new-tab".to_string(),
+            Action::NewWindow => "new-window".to_string(),
+            Action::NewIncognitoWindow => "new-incognito-window".to_string(),
+            Action::CloseTab => "close-tab".to_string(),
+            Action::ReopenClosedTab => "reopen-closed-tab".to_string(),
+            Action::NextTab => "next-tab".to_string(),
+            Action::PreviousTab => "previous-tab".to_string(),
+            Action::FocusAddressBar => "focus-address-bar".to_string(),
+            Action::Reload => "reload".to_string(),
+            Action::HardReload => "hard-reload".to_string(),
+            Action::Stop => "stop".to_string(),
+            Action::Back => "back".to_string(),
+            Action::Forward => "forward".to_string(),
+            Action::BookmarkCurrentPage => "bookmark-current-page".to_string(),
+            Action::OpenHistory => "open-history".to_string(),
+            Action::OpenDownloads => "open-downloads".to_string(),
+            Action::OpenBookmarks => "open-bookmarks".to_string(),
+            Action::FindInPage => "find-in-page".to_string(),
+            Action::ZoomIn => "zoom-in".to_string(),
+            Action::ZoomOut => "zoom-out".to_string(),
+            Action::ZoomReset => "zoom-reset".to_string(),
+            Action::ToggleDevTools => "toggle-devtools".to_string(),
+            Action::ToggleFullscreen => "toggle-fullscreen".to_string(),
+            Action::DuplicateTab => "duplicate-tab".to_string(),
+            Action::NewTabInContainer(number) => format!("new-container-tab-{number}"),
+            Action::Quit => "quit".to_string(),
         }
     }
 }
@@ -305,7 +317,7 @@ impl KeyBinding {
 pub fn key_from_windows_vk(code: i32) -> Option<Key> {
     match code {
         // '0'-'9'
-        0x30 => Some(Key::Digit0),
+        0x30..=0x39 => u8::try_from(code - 0x30).ok().map(Key::Digit),
         // 'A'-'Z': CEF reports the key, not the character, so it is always the
         // unshifted uppercase letter.
         0x41..=0x5A => letter_from_vk(code),
@@ -361,7 +373,7 @@ pub fn chrome_keymap(platform: Platform) -> Vec<KeyBinding> {
         KeyBinding::new(Action::ZoomIn, Key::Equals, primary),
         KeyBinding::new(Action::ZoomIn, Key::Equals, shift_primary),
         KeyBinding::new(Action::ZoomOut, Key::Minus, primary),
-        KeyBinding::new(Action::ZoomReset, Key::Digit0, primary),
+        KeyBinding::new(Action::ZoomReset, Key::Digit(0), primary),
         KeyBinding::new(Action::ToggleDevTools, Key::F(12), Modifiers::NONE),
         KeyBinding::new(Action::ToggleDevTools, Key::Char('i'), shift_primary),
         KeyBinding::new(Action::ToggleFullscreen, Key::F(11), Modifiers::NONE),
@@ -369,6 +381,18 @@ pub fn chrome_keymap(platform: Platform) -> Vec<KeyBinding> {
         KeyBinding::new(Action::DuplicateTab, Key::Char('k'), shift_primary),
         KeyBinding::new(Action::Quit, Key::Char('q'), primary),
     ];
+
+    // Container tabs: Ctrl+Shift+1 … Ctrl+Shift+9, in menu order. Chrome owns
+    // the unshifted digits for tab selection, and the containers extension has
+    // no shortcuts of its own, so this range is both free and memorable: the
+    // number is the container's place in the "new tab" menu.
+    for number in 1..=9u8 {
+        map.push(KeyBinding::new(
+            Action::NewTabInContainer(number),
+            Key::Digit(number),
+            shift_primary,
+        ));
+    }
 
     match platform {
         Platform::Windows => {
@@ -426,13 +450,13 @@ mod tests {
         assert_eq!(key_from_windows_vk(0x74), Some(Key::F(5)), "VK_F5");
         assert_eq!(key_from_windows_vk(0x7A), Some(Key::F(11)), "VK_F11");
         assert_eq!(key_from_windows_vk(0x7B), Some(Key::F(12)), "VK_F12");
-        assert_eq!(key_from_windows_vk(0x30), Some(Key::Digit0));
+        assert_eq!(key_from_windows_vk(0x30), Some(Key::Digit(0)));
         assert_eq!(key_from_windows_vk(0xBB), Some(Key::Equals));
         assert_eq!(key_from_windows_vk(0xBD), Some(Key::Minus));
         // Keys nothing is bound to: the shell must let them through.
         assert_eq!(key_from_windows_vk(0x20), None, "space");
         assert_eq!(key_from_windows_vk(0x0D), None, "enter");
-        assert_eq!(key_from_windows_vk(0x31), None, "'1' has no binding");
+        assert_eq!(key_from_windows_vk(0x31), Some(Key::Digit(1)));
     }
 
     #[test]
@@ -529,6 +553,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn container_tabs_sit_on_ctrl_shift_digits() {
+        let map = chrome_keymap(Platform::Windows);
+        let ctrl_shift = Modifiers::new(true, true, false, false);
+        let first = lookup(&map, Key::Digit(1), ctrl_shift);
+        assert_eq!(first, Some(Action::NewTabInContainer(1)));
+        let ninth = lookup(&map, Key::Digit(9), ctrl_shift);
+        assert_eq!(ninth, Some(Action::NewTabInContainer(9)));
+        // 0 is the tenth digit row key and stays free.
+        assert_eq!(lookup(&map, Key::Digit(0), ctrl_shift), None);
+        // Unshifted digits belong to tab selection, not to containers.
+        let ctrl = Modifiers::new(true, false, false, false);
+        assert_eq!(lookup(&map, Key::Digit(1), ctrl), None);
+        assert!(Action::NewTabInContainer(9).name().ends_with("-9"));
     }
 
     #[test]

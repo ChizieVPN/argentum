@@ -43,7 +43,7 @@ pub use bookmarks::{Bookmark, BookmarkId, BookmarkStore};
 pub use chrome_import::{
     chrome_time_to_unix, parse_bookmarks_html, parse_bookmarks_json, ImportError, ImportedBookmark,
 };
-pub use containers::{Color, Container, ContainerId, ContainerStore};
+pub use containers::{Color, Container, ContainerId, ContainerRecord, ContainerStore};
 pub use history::{History, HistoryEntry, HistoryRecord};
 pub use shortcuts::{
     binding_for, chrome_keymap, default_keymap, key_from_windows_vk, lookup, Action, Key,
