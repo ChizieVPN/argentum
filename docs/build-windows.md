@@ -6,6 +6,18 @@
 
 ## Что нужно один раз поставить
 
+Всё сразу одной командой (скрипт идемпотентный: что уже стоит — только проверит):
+
+```powershell
+git clone https://github.com/ChizieVPN/argentum.git
+cd argentum
+.\scripts\bootstrap.ps1          # Rust, MSVC, CMake, Ninja, длинные пути, cargo fetch
+.\scripts\bootstrap.ps1 -Build   # то же плюс первая сборка (20–40 минут, качает CEF)
+```
+
+Дальше — то же самое руками, шаг за шагом, если хочется контролировать каждый
+пункт или если winget недоступен.
+
 1. **Rust (MSVC, stable)**
    ```powershell
    rustup default stable-x86_64-pc-windows-msvc
@@ -61,12 +73,17 @@ cargo run -p argentum            # сама оболочка, первый ра�
    (десятки минут на первый раз). Оба инструмента должны быть в `PATH` — Rust
    компилятор MSVC находит сам, а cmake и ninja нет;
 3. runtime-файлы CEF (`libcef.dll`, `chrome_elf.dll`, `icudtl.dat`, `*.pak`,
-   `locales/`) копируются рядом с `argentum.exe` в `target\debug\`;
+   `locales/`) копируются рядом с `argentum-browser.exe` в `target\debug\`;
 4. запускается окно Argentum.
 
 Повторные сборки идут секунды. Кэш CEF лежит в профиле пользователя; если
 дистрибутив уже есть локально, путь к нему можно указать переменной `CEF_PATH`
-(и добавить `%CEF_PATH%` в `PATH`, чтобы `argentum.exe` находил `libcef.dll`).
+(и добавить `%CEF_PATH%` в `PATH`, чтобы `argentum-browser.exe` находил `libcef.dll`).
+
+Имя бинарника — `argentum-browser.exe`, а не `argentum.exe`, намеренно: Discord
+определяет «игру» по имени запущенного exe, и `argentum.exe` в его базе — это
+старый MMORPG Argentum Online. Пакет и команда остались `argentum`
+(`cargo run -p argentum`).
 
 ## Что должно получиться
 
@@ -80,8 +97,8 @@ cargo run -p argentum            # сама оболочка, первый ра�
 - **меню** (гамбургер или «+»): «Новая вкладка», «Новая вкладка: Personal»,
   «Новая вкладка: Work»; меню не рисуется поверх страницы, а сдвигает её вниз —
   страница является отдельным нативным окном CEF, и нарисовать над ней нельзя;
-- **страница** `https://example.com` отрисована Chromium и занимает всё место
-  ниже панели.
+- **страница** — встроенная стартовая страница, отрисована Chromium и занимает
+  всё место ниже панели.
 
 Заголовок окна меняется на заголовок активной вкладки, кнопки «назад/вперёд»
 активируются по истории, `Enter` в адресной строке навигирует, текст без точек
@@ -127,7 +144,8 @@ Personal и Work.
 | `failed to find cmake` / `ninja: not found` | см. строку выше или компонент «C++ CMake tools for Windows» в Visual Studio Installer |
 | `libcef_dll_wrapper` падает на компиляции | Не тот toolchain: нужен `stable-x86_64-pc-windows-msvc`, не `gnu` |
 | `The specified path, file name, or both are too long` | Не включён `LongPathsEnabled` (см. выше) или проект лежит в глубокой папке — перенести ближе к корню диска |
-| Окно есть, страница белая | Открой `target\debug\argentum.exe` из проводника (не через `cargo run`) и посмотри консоль: CEF пишет `debug.log` рядом с exe |
+| Окно есть, страница белая | Открой `target\debug\argentum-browser.exe` из проводника (не через `cargo run`) и посмотри консоль: CEF пишет `debug.log` рядом с exe |
+| Discord показывает «Играет в Argentum Online» | Discord угадывает игру **по имени exe** и знает старый MMORPG `argentum.exe`, поэтому так было с прежним бинарником. Сейчас он называется `argentum-browser.exe` и ни с чем не совпадает. Для уже запущенного Discord: Настройки → **Games & Apps → Registered Games** → у «Argentum Online» выключить **Toggle detection** (переключатель живёт в локальных настройках Discord на этой машине) |
 | `failed to launch the renderer process` | `--type=renderer` не находит `libcef.dll` — запускать бинарник из его папки |
 | Антивирус ругается на `libcef.dll` | Ложное срабатывание на сборку CEF; добавить папку в исключения |
 | `error: rustc 1.xx is not supported` | Обновить: `rustup update stable` |

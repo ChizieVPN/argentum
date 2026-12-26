@@ -10,10 +10,11 @@
 сайты, те же хоткеи, те же закладки и история (импортируются из Chrome).
 
 > **Статус: ранняя стадия.** Готово ядро логики (`argentum-core`) и оболочка
-> M0c: окно на Slint, панель вкладок и тулбар в стиле Firefox, Chromium (CEF)
-> в области страницы, тема подстраивается под систему, а **вкладки можно
+> M0d: окно на Slint, панель вкладок и тулбар в стиле Firefox, Chromium (CEF)
+> в области страницы, тема подстраивается под систему, **вкладки можно
 > разводить по контейнерам** — одни и те же сайты под разными аккаунтами в
-> одном окне. Это ещё не браузер на каждый день — нет закладок, истории в
+> одном окне, а новая вкладка открывает свою стартовую страницу вместо
+> `example.com`. Это ещё не браузер на каждый день — нет закладок, истории в
 > интерфейсе, настроек и блокировщика. Сборка требует Windows-тулчейна: см.
 > [docs/build-windows.md](docs/build-windows.md).
 
@@ -44,21 +45,26 @@
 ```bash
 git clone https://github.com/ChizieVPN/argentum.git
 cd argentum
-cargo test                    # 70 юнит-тестов + 2 doc-теста, пара секунд
+cargo test                    # 82 юнит-теста + 3 doc-теста, пара секунд
 cargo run -p argentum-cli -- "rust browser"
 ```
 
 Запуск самой оболочки тянет CEF (сотни МБ, нужны MSVC + CMake + Ninja), поэтому
-она вынесена из `default-members` и собирается явно — пошагово, с типичными
-ошибками: [docs/build-windows.md](docs/build-windows.md). Проверить тулчейн
-до долгой сборки:
+она вынесена из `default-members` и собирается явно. На Windows всё ставится
+одной командой (Rust, MSVC, CMake, Ninja, длинные пути, `cargo fetch`):
 
 ```powershell
-.\scripts\check-prereqs.ps1 -Install
+.\scripts\bootstrap.ps1          # один раз, ставит недостающее через winget
+.\scripts\bootstrap.ps1 -Build   # то же + первая сборка (20–40 минут, качает CEF)
 ```
 
+Если ставить нечего и хочется только проверить окружение — `check-prereqs.ps1`,
+пошаговая инструкция и таблица типичных ошибок —
+[docs/build-windows.md](docs/build-windows.md):
+
 ```powershell
-cargo run -p argentum        # окно Argentum + https://example.com
+.\scripts\check-prereqs.ps1
+cargo run -p argentum        # окно Argentum + встроенная стартовая страница
 ```
 
 На Linux для сборки `argentum-ui` нужны dev-пакеты Slint (на Windows ничего
@@ -128,6 +134,9 @@ argentum/
 │   ├── build-windows.md   # сборка оболочки: тулчейн, ошибки, что ожидать
 │   ├── installer.md       # план установщика: варианты, размеры, подпись
 │   └── ui-architecture.md # разбор вариантов UI и принятое решение
+├── scripts/
+│   ├── bootstrap.ps1      # ставит на Windows всё нужное и качает зависимости
+│   └── check-prereqs.ps1  # проверка тулчейна без установки
 └── .github/workflows/
     ├── ci.yml             # fmt + clippy -D warnings + test (ubuntu, windows)
     └── cef.yml            # сборка CEF-оболочки, только workflow_dispatch
@@ -146,6 +155,7 @@ argentum/
 | **M0a** | Каркас: окно Slint, тулбар в стиле Firefox Proton, адресная строка, навигация, назад/вперёд/обновить, CEF дочерним окном | Запускается и открывает `https://example.com` ✅ |
 | **M0b** | Вкладки: панель в стиле Proton, открытие/закрытие, `Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`, `Ctrl+Shift+T`, тёмная тема по системе | Переключение между сайтами ✅ |
 | **M0c** | Контейнеры: сессии на вкладку (`RequestContext` + свой `cache_path` на контейнер), цветная метка в панели, меню «новая вкладка в контейнере» | Два аккаунта одного сайта в одном окне ✅ |
+| **M0d** | Стартовая страница: `start.html` вшита в бинарник, при каждом запуске пишется в `%LOCALAPPDATA%\Argentum\pages\`, новая вкладка открывает её вместо `example.com`; `scripts/bootstrap.ps1` ставит тулчейн одной командой; бинарник переименован в `argentum-browser.exe`, чтобы Discord не принимал его за MMORPG Argentum Online | Новая вкладка — своя страница ✅ |
 | **M1** | Перетаскивание вкладок, омнибокс с подсказками из `History::search`, окно-хук для хоткеев из `shortcuts`, сохранение сессии, управление контейнерами (создание/удаление), иконка в трее | Повседневное использование |
 | **M2** | Закладки, скачивания, настройки, **импорт из Chrome одним кликом**, блокировщик рекламы через `on_before_resource_load` (правила в формате ABP) | Дифференциатор «быстрее Chrome» |
 | **M3** | Иконка, установщик Inno Setup (per-user, без UAC) и портативный zip, CI-сборки под Windows и Linux, GitHub Releases, README со скриншотами. План и честные цены — [docs/installer.md](docs/installer.md) | Релиз для скачивания |

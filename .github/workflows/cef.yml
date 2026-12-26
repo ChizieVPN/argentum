@@ -78,8 +78,10 @@ jobs:
         if: steps.gate.outputs.present == 'true'
         with:
           name: argentum-${{ runner.os }}-${{ inputs.profile }}
+          # The binary is `argentum-browser`, not `argentum`: Discord matches
+          # running executables by name and `argentum.exe` is a registered game
+          # ("Argentum Online"), see crates/argentum/Cargo.toml.
           path: |
-            target/${{ inputs.profile }}/argentum
-            target/${{ inputs.profile }}/argentum.exe
-            target/${{ inputs.profile }}/argentum.app
+            target/${{ inputs.profile }}/argentum-browser
+            target/${{ inputs.profile }}/argentum-browser.exe
           if-no-files-found: warn
